@@ -5,6 +5,12 @@
 echo "🔄 Rebuild et redémarrage en mode PRODUCTION..."
 echo ""
 
+# S'assurer que la version de Node.js requise est installee (avant tout npm install)
+if ! bash /opt/Ryvie/scripts/lifecycle/ensure-node.sh; then
+  echo "❌ Impossible d'installer la version de Node.js requise"
+  exit 1
+fi
+
 # Installer les dépendances backend
 echo "📦 Installation des dépendances backend..."
 cd /opt/Ryvie/Ryvie-Back || exit 1

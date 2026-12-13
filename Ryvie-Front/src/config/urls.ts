@@ -1,4 +1,4 @@
-import { NetbirdData, UrlConfig, BaseUrls, LocationInfo } from '../types';
+import type { NetbirdData, UrlConfig, BaseUrls, LocationInfo } from '../types';
 
 const LOCAL_PORTS: Record<string, number> = {
   FRONTEND: 3000,

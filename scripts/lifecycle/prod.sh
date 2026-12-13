@@ -28,6 +28,12 @@ else
   echo "💡 Le backend risque de ne pas démarrer sans configuration"
 fi
 
+# S'assurer que la version de Node.js requise est installee (avant tout npm install)
+if ! bash /opt/Ryvie/scripts/lifecycle/ensure-node.sh; then
+  echo "❌ Impossible d'installer la version de Node.js requise"
+  exit 1
+fi
+
 # Vérifier et corriger les permissions des node_modules existants si nécessaire
 echo "🔍 Vérification des node_modules existants..."
 if [ -d "/opt/Ryvie/Ryvie-Back/node_modules" ]; then
