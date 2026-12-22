@@ -2045,7 +2045,9 @@ const Home = () => {
       };
     }
   }, [accessMode, socket, appsConfig, refreshDesktopIcons]);
-  
+
+  const [weatherRefreshTick, setWeatherRefreshTick] = useState(0);
+
   useEffect(() => {
     // Attendre que les préférences soient chargées avant de récupérer la météo
     if (!weatherCityLoaded) {
@@ -2207,7 +2209,6 @@ const Home = () => {
     return () => clearInterval(intervalId);
   }, [weatherCity, weatherCityLoaded, weatherRefreshTick]);
 
-  const [weatherRefreshTick, setWeatherRefreshTick] = useState(0);
   useEffect(() => {
     const onVis = () => {
       if (document.visibilityState === 'visible') {

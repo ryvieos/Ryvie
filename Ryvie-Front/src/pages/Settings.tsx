@@ -3397,6 +3397,29 @@ const Settings = () => {
         </div>
       </section>
 
+      {/* Section Sauvegardes — admins uniquement (le backend le vérifie aussi) */}
+      {isAdmin && (
+        <section id="ryvie-backup" className="settings-section">
+          <h2>
+            <FontAwesomeIcon icon={faDatabase} style={{ marginRight: '8px' }} />
+            {t('settings.backup.section')}
+          </h2>
+          <div className="settings-grid">
+            <div className="settings-card" style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 220, color: '#666', fontSize: 14, lineHeight: 1.5 }}>
+                {t('settings.backup.manageHint')}
+              </div>
+              <button
+                onClick={() => navigate('/settings/backups')}
+                style={{ background: '#3b6fe0', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontSize: 14, cursor: 'pointer', fontWeight: 500 }}
+              >
+                {t('settings.backup.manage')} →
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Section Clé de connexion Ryvie Connect (Admin uniquement) */}
       {isAdmin && setupKey && (
         <section className="settings-section">

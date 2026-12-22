@@ -157,6 +157,8 @@ const apiLimiter = rateLimit({
   // Skip rate limiting for certain endpoints if needed
   skip: (req) => {
     // Optionally skip rate limiting for health checks
+    // Les morceaux d'un envoi de sauvegarde (16 Mo chacun) ne doivent pas épuiser le quota
+    if (req.method === 'PUT' && req.path.startsWith('/backup/uploads/')) return true;
     return req.path === '/status' || req.path === '/api/status' || req.path === '/api/auth/health';
   }
 });
@@ -208,6 +210,10 @@ app.use('/api', healthRouter);
 // Mount AI (point central IA / LiteLLM) routes
 const aiRouter = require('./routes/ai/ai');
 app.use('/api', aiRouter);
+
+// Mount Backup (sauvegardes / restaurations, admin uniquement)
+const backupRouter = require('./routes/system/backup');
+app.use('/api', backupRouter);
 
 // Servir tous les fichiers JSON de configuration depuis /data/config/frontend-view/
 app.get('/config/:filename.json', (req, res) => {

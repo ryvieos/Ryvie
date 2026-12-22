@@ -45,6 +45,9 @@ if ! bash /opt/Ryvie/scripts/lifecycle/ensure-node.sh; then
   exit 1
 fi
 
+# Moteur de sauvegarde (restic) : non bloquant, seules les sauvegardes en dépendent
+bash /opt/Ryvie/scripts/lifecycle/ensure-restic.sh || echo "⚠️  restic indisponible : les sauvegardes ne fonctionneront pas"
+
 # Installer les dépendances backend
 echo "📦 Installation des dépendances backend..."
 cd /opt/Ryvie/Ryvie-Back || exit 1
