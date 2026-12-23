@@ -62,7 +62,10 @@ save() {
 
   local existing=()
   for f in "${SYSTEM_FILES[@]}"; do [[ -e "$f" ]] && existing+=("${f#/}"); done
-  # Liste des fichiers presents : a la restauration, ceux absents du set sont retires
+  # Fichiers suivis par ce snapshot, et ceux qui existaient : a la restauration,
+  # un fichier SUIVI mais absent a l'epoque est retire (jamais un fichier que ce
+  # snapshot ne suivait pas, ex. ajoute a la liste par une version plus recente)
+  printf '%s\n' "${SYSTEM_FILES[@]#/}" > "$SET_DIR/system-files.tracked"
   printf '%s\n' "${existing[@]}" > "$SET_DIR/system-files.list"
   if [[ ${#existing[@]} -gt 0 ]]; then
     tar -czf "$FILES_TGZ" -C / "${existing[@]}"
@@ -82,10 +85,13 @@ restore() {
   echo "  Etat actuel      : Node $(node -v 2>/dev/null || echo absent), restic $(restic_version || true), pm2 $(pm2_version)"
 
   # 1. Fichiers systeme (depot NodeSource, restic) : remis a l'identique
-  local listed=()
+  local listed=() tracked=()
   [[ -f "$SET_DIR/system-files.list" ]] && mapfile -t listed < "$SET_DIR/system-files.list"
-  for f in "${SYSTEM_FILES[@]}"; do
-    if ! printf '%s\n' "${listed[@]}" | grep -qxF "${f#/}"; then
+  [[ -f "$SET_DIR/system-files.tracked" ]] && mapfile -t tracked < "$SET_DIR/system-files.tracked"
+  for rel in "${tracked[@]}"; do
+    [[ -n "$rel" ]] || continue
+    f="/$rel"
+    if ! printf '%s\n' "${listed[@]}" | grep -qxF "$rel"; then
       if [[ -e "$f" ]]; then
         echo "  • Retrait de $f (absent avant la mise a jour)"
         rm -f "$f"
@@ -132,11 +138,10 @@ restore() {
     fi
   fi
 
-  # 4. pm2 (paquet npm global)
+  # 4. pm2 : aucune mise a jour ne le change aujourd'hui ; le reinstaller en root
+  #    risquerait d'en creer une seconde copie (autre prefixe npm). Signale seulement.
   if [[ -n "${PM2_VERSION:-}" && "$(pm2_version)" != "$PM2_VERSION" ]]; then
-    echo "  • Retour a pm2 $PM2_VERSION"
-    npm install -g "pm2@$PM2_VERSION" >/dev/null 2>&1 && echo "  ✅ pm2 $(pm2_version)" \
-      || echo "  ⚠️  pm2 $PM2_VERSION non reinstalle (non bloquant)"
+    echo "  ⚠️  pm2 $(pm2_version) installe (snapshot : $PM2_VERSION) : non modifie"
   fi
 
   # 5. Modules natifs : recompiler pour le Node remis en place (les node_modules

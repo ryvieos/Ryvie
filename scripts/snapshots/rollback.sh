@@ -3,7 +3,9 @@
 #   1. code de Ryvie (/opt/Ryvie) depuis l'archive du set (node_modules conserves)
 #   2. etat systeme : Node.js, depot NodeSource, restic, pm2 (system-state.sh)
 #   3. sous-volumes /data de Ryvie (config, images...) - pas apps ni docker, qui
-#      ont leurs propres snapshots, ni logs (on garde la trace de l'incident). Les conteneurs qui utilisent un volume
+#      ont leurs propres snapshots, ni logs (on garde la trace de l'incident), ni
+#      netbird (etat du VPN utilise en direct par le service hote : y toucher
+#      pourrait couper l'acces distant). Les conteneurs qui utilisent un volume
 #      restaure sont arretes pendant la restauration puis relances.
 #   4. relance de Ryvie (dev.sh / prod.sh) avec l'utilisateur de Ryvie, puis
 #      verification que le backend repond.
@@ -137,6 +139,7 @@ for name in "${NAMES[@]}"; do
   case "$name" in
     apps|docker) echo "⏭️  Ignoré (géré par les snapshots d'apps) : $name" ;;
     logs) echo "⏭️  Ignoré : logs (on garde la trace de ce qui s'est passé)" ;;
+    netbird) echo "⏭️  Ignoré : netbird (état du VPN, utilisé en direct par le service NetBird de l'hôte)" ;;
     *) VOLUMES+=("$name") ;;
   esac
 done

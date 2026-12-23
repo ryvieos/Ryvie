@@ -22,9 +22,19 @@ cd "$DIR" || { echo "❌ Dossier introuvable : $DIR"; exit 1; }
 NAME=$(basename "$DIR")
 
 clean_install() {
-  echo "🔧 Réparation de $NAME : suppression de node_modules et réinstallation complète..."
+  echo "🔧 Réparation de $NAME : réinstallation complète de node_modules..."
+  # L'ancien dossier est mis de cote et remis si la reinstallation echoue (pas de
+  # reseau...) : un rollback doit pouvoir se faire sans Internet.
+  rm -rf node_modules.before-repair
+  [[ -d node_modules ]] && mv node_modules node_modules.before-repair
+  if npm install "${INSTALL_ARGS[@]}"; then
+    rm -rf node_modules.before-repair
+    return 0
+  fi
+  echo "⚠️  Réinstallation impossible : node_modules d'origine remis en place"
   rm -rf node_modules
-  npm install "${INSTALL_ARGS[@]}"
+  [[ -d node_modules.before-repair ]] && mv node_modules.before-repair node_modules
+  return 1
 }
 
 case "$ACTION" in
