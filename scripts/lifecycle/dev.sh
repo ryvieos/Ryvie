@@ -74,6 +74,10 @@ pm2 start /opt/Ryvie/ecosystem.config.js --only ryvie-backend-dev,ryvie-frontend
 # Sauvegarder la config PM2
 pm2 save
 
+# Relancer le daemon PM2 sur le nouveau Node si ensure-node.sh l'a demande
+# (sans effet si on est dans le service PM2 lui-meme)
+bash /opt/Ryvie/scripts/lifecycle/pm2-refresh-node.sh || true
+
 echo ""
 echo "✅ Ryvie démarré en mode DEV"
 echo ""

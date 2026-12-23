@@ -103,13 +103,18 @@ if [[ "$NEW" -lt "$REQUIRED_MAJOR" ]]; then
 fi
 echo "  ✅ Node.js $(node -v) / npm $(npm -v) installes"
 
-# 4. Relancer le daemon PM2 sur le nouveau Node (les processus sont restaures).
-# Seulement s'il tourne deja pour cet utilisateur : lance en root par l'installateur,
-# il ne faut pas demarrer un daemon PM2 pour root.
+# 4. Le daemon PM2 tourne encore sur l'ancien Node. NE PAS le relancer ici
+# (`pm2 update`) : pendant une mise a jour lancee par une ancienne version du
+# backend, ce script tourne dans le cgroup de pm2-<user>.service ; tuer le
+# daemon fait arreter le service par systemd, qui tue tout le cgroup, donc la
+# mise a jour elle-meme (incident v0.0.34-alpha-dev.3). Les applications
+# demarrent quand meme sur le nouveau Node (PM2 lance /usr/bin/node, deja
+# remplace). On laisse un marqueur : scripts/lifecycle/pm2-refresh-node.sh
+# relance le daemon plus tard, seulement hors du cgroup de PM2.
 PM2_PID_FILE="${PM2_HOME:-$HOME/.pm2}/pm2.pid"
 if command -v pm2 >/dev/null 2>&1 && [[ -f "$PM2_PID_FILE" ]] && kill -0 "$(cat "$PM2_PID_FILE" 2>/dev/null)" 2>/dev/null; then
-  echo "  • Redemarrage du daemon PM2 sur le nouveau Node"
-  pm2 update >/dev/null 2>&1 || echo "  ⚠️  pm2 update a echoue (non bloquant)"
+  echo "  • Daemon PM2 sur l'ancien Node : relance differee (pm2-refresh-node.sh)"
+  touch /tmp/ryvie-pm2-node-stale 2>/dev/null || true
 fi
 
 # 5. Recompiler les modules natifs compiles pour l'ancien Node

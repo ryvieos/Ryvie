@@ -22,6 +22,10 @@ RYVIE_DIR="/opt/Ryvie"
 TEMP_DIR="$RYVIE_DIR/.update-staging"
 GITHUB_REPO="ryvieos/Ryvie"
 SNAPSHOT_PATH=""
+# Filet de securite : une fois le snapshot pris, toute erreur inattendue ou tout
+# arret brutal (SIGTERM...) declenche le rollback (voir arm_rollback_traps).
+ROLLBACK_ARMED=0
+ROLLING_BACK=0
 
 # Créer le dossier de logs s'il n'existe pas
 mkdir -p /data/logs
@@ -67,6 +71,12 @@ cleanup() {
 
 # Fonction de rollback
 rollback() {
+  # Une seule fois, et sans que ses propres erreurs relancent un rollback
+  if [[ "$ROLLING_BACK" -eq 1 ]]; then return 0; fi
+  ROLLING_BACK=1
+  trap - ERR TERM INT HUP
+  set +e
+
   echo ""
   echo "═══════════════════════════════════════════════════════════════"
   echo "⚠️  ERREUR DÉTECTÉE PENDANT LA MISE À JOUR"
@@ -128,7 +138,56 @@ rollback() {
   exit 1
 }
 
-trap cleanup EXIT
+# Sortie du script : si elle se fait en erreur alors que le rollback est arme
+# (ex. erreur dans une fonction, que le trap ERR ne voit pas sans set -E),
+# on restaure quand meme ; sinon simple nettoyage.
+on_exit() {
+  local rc=$?
+  if [[ "$rc" -ne 0 && "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Sortie inattendue du script (code $rc)"
+    rollback
+  fi
+  cleanup
+}
+trap on_exit EXIT
+
+# Arret brutal (SIGTERM de systemd, Ctrl+C...) : rollback si l'ancien code a pu
+# etre touche, sinon simple nettoyage. Avant ce correctif, un SIGTERM ne
+# declenchait que cleanup() : la box restait a moitie mise a jour et arretee.
+on_signal() {
+  local sig="$1"
+  if [[ "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Mise a jour interrompue par le signal $sig"
+    rollback
+  fi
+  exit 143
+}
+
+# Erreur inattendue (set -e) apres le snapshot : rollback au lieu de laisser la
+# box sans code fonctionnel (ex. echec de copie apres suppression de l'ancien code).
+on_error() {
+  local line="$1" cmd="$2"
+  if [[ "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Erreur inattendue ligne $line : $cmd"
+    rollback
+  fi
+}
+
+arm_rollback_traps() {
+  ROLLBACK_ARMED=1
+  trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+  trap 'on_signal TERM' TERM
+  trap 'on_signal INT' INT
+  trap 'on_signal HUP' HUP
+}
+
+disarm_rollback_traps() {
+  ROLLBACK_ARMED=0
+  trap - ERR TERM INT HUP
+}
+
+# Avant le snapshot, rien n'est modifie : un arret = simple nettoyage
+trap 'cleanup; exit 143' TERM INT HUP
 
 # Créer un fichier flag pour indiquer qu'une mise à jour est en cours
 # Ce fichier sera utilisé par Caddy pour rediriger vers le monitoring
@@ -157,6 +216,10 @@ if echo "$SNAPSHOT_OUTPUT" | grep -q "SNAPSHOT_PATH="; then
 else
   log "⚠️ Snapshot non créé, continuation sans filet de sécurité"
 fi
+
+# A partir d'ici l'installation peut etre modifiee : toute erreur ou tout arret
+# brutal declenche le rollback (snapshot si disponible, sinon relance de l'existant)
+arm_rollback_traps
 
 # 2. Télécharger la release
 update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
@@ -431,6 +494,9 @@ fi
 
 update_status "restarting" "Redémarrage du système en cours..." 95
 log "📊 Le système fonctionne correctement, redémarrage en cours"
+
+# Mise a jour validee : plus de rollback automatique a partir d'ici
+disarm_rollback_traps
 
 # 11. Nettoyage
 cleanup

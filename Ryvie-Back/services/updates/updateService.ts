@@ -7,6 +7,7 @@ const { EventEmitter } = require('events');
 const { APPS_DIR, RYVIE_DIR } = require('../../config/paths');
 const { detectMode } = require('../../utils/detectMode');
 const { getLatestGitHubTagViaGit } = require('./updateCheckService');
+const { runDetached } = require('../../utils/detachedRun');
 require('dotenv').config();
 
 // Scripts snapshots système (le backend n'appelle jamais `btrfs` directement)
@@ -153,16 +154,12 @@ async function updateRyvie() {
     console.log(`[Update] 🚀 Lancement du script externe d'update...`);
     console.log(`[Update] Commande: ${updateScript} ${targetVersion} --mode ${mode}`);
     
-    // Lancer en background détaché avec nohup
-    // Le script gère: snapshot, download, extract, permissions, build, deploy, rollback si erreur
-    execSync(
-      `nohup "${updateScript}" "${targetVersion}" --mode ${mode} > /dev/null 2>&1 &`,
-      { 
-        cwd: RYVIE_DIR,
-        detached: true,
-        stdio: 'ignore'
-      }
-    );
+    // Lancer HORS du service PM2 (unité systemd séparée) : le script redémarre
+    // PM2 pendant l'update ; lancé avec nohup depuis le backend, il restait dans
+    // le cgroup de pm2-<user>.service et était tué avec lui (update coupée net,
+    // sans rollback). Le script gère : snapshot, download, extract, permissions,
+    // build, deploy, rollback si erreur.
+    runDetached('ryvie-update', [updateScript, targetVersion, '--mode', mode], { cwd: RYVIE_DIR });
     
     console.log('[Update] ✅ Script externe lancé');
     console.log('[Update] Le backend va redémarrer dans quelques secondes...');
