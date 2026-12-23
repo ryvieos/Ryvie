@@ -299,7 +299,7 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
           onDownload={(targetId, snap) => setDownloadSnap({ targetId, snap })} />
       )}
       {tab === 'file' && (
-        <FileTab tb={tb} t={t} api={api} status={status} serverUrl={serverUrl} say={say} reload={load}
+        <FileTab tb={tb} t={t} tf={tf} api={api} status={status} serverUrl={serverUrl} say={say} reload={load}
           onImported={(importId, password) => openRestore({ type: 'import', importId, password })} />
       )}
       {tab === 'settings' && <SettingsTab tb={tb} t={t} tf={tf} api={api} status={status} say={say} saveConfig={saveConfig} reload={load} />}
@@ -506,9 +506,21 @@ const RestoreTab: React.FC<{
 // Onglet Fichier (télécharger / importer)
 // ===========================================================================
 const FileTab: React.FC<{
-  tb: Tr; t: any; api: Api; status: Status; serverUrl: string; say: Say; reload: () => Promise<void>;
+  tb: Tr; t: any; tf: TF; api: Api; status: Status; serverUrl: string; say: Say; reload: () => Promise<void>;
   onImported: (importId: string, password: string) => void;
-}> = ({ tb, t, api, status, serverUrl, say, reload, onImported }) => {
+}> = ({ tb, t, tf, api, status, serverUrl, say, reload, onImported }) => {
+  // Suppression d'un fichier importe (il reste sinon proposable a la restauration)
+  const [delBusy, setDelBusy] = React.useState<string | null>(null);
+  const deleteImport = async (im: Status['imports'][number]) => {
+    const what = im.meta?.scope === 'app' ? im.meta.app : tb('fullBox');
+    if (!window.confirm(tb('importDeleteConfirm', { name: `${what} · ${tf.day(im.meta?.createdAt)}` }))) return;
+    setDelBusy(im.id);
+    try {
+      await api('delete', `/api/backup/imports/${im.id}`, undefined, { sensitive: true });
+      say('ok', tb('importDeleted'));
+      await reload();
+    } catch (e: any) { say('err', e.message); } finally { setDelBusy(null); }
+  };
   const [scope, setScope] = React.useState('full');
   const [pw, setPw] = React.useState('');
   const [pw2, setPw2] = React.useState('');
@@ -624,6 +636,26 @@ const FileTab: React.FC<{
           </>
         )}
       </div>
+      {status.imports.length > 0 && (
+        <div className="bk-tile" style={{ gridColumn: '1 / -1' }}>
+          <div className="bk-tile-head">
+            <div className="bk-type-icon"><FontAwesomeIcon icon={faBoxArchive} /></div>
+            <div><div className="bk-tile-title">{tb('importsTitle')}</div><div className="bk-tile-sub">{tb('importsSub')}</div></div>
+          </div>
+          {status.imports.map((im) => (
+            <div key={im.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderTop: '1px solid rgba(0,0,0,0.06)' }}>
+              <FontAwesomeIcon icon={faBoxArchive} style={{ opacity: 0.6 }} />
+              <div style={{ flex: 1 }}>
+                <b>{im.meta?.scope === 'app' ? im.meta.app : tb('fullBox')}</b>
+                <div className="bk-muted">{tf.day(im.meta?.createdAt)} · {fmtBytes(im.size)}</div>
+              </div>
+              <button className="bk-btn danger sm" disabled={delBusy === im.id} onClick={() => deleteImport(im)}>
+                <FontAwesomeIcon icon={delBusy === im.id ? faRotate : faTrash} className={delBusy === im.id ? 'bk-spin' : ''} /> {t('common.delete')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
