@@ -34,6 +34,8 @@ SYSTEM_FILES=(
   /etc/apt/preferences.d/nodesource
   /etc/apt/keyrings/nodesource.gpg
   /usr/local/bin/restic
+  /etc/apt/sources.list.d/netbird.list
+  /usr/share/keyrings/netbird-archive-keyring.gpg
 )
 
 node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
@@ -55,6 +57,7 @@ save() {
     echo "NODE_BIN=$(command -v node 2>/dev/null || true)"
     echo "RESTIC_VERSION=$(restic_version)"
     echo "PM2_VERSION=$(pm2_version)"
+    echo "NETBIRD_PKG=$(dpkg-query -W -f='${Version}' netbird 2>/dev/null || true)"
   } > "$VERSIONS"
 
   local existing=()
@@ -117,14 +120,26 @@ restore() {
     echo "  ✅ Node.js de /usr/local/bin remis en place ($(node -v))"
   fi
 
-  # 3. pm2 (paquet npm global)
+  # 3. NetBird (client VPN) : retour a la version d'avant si elle a change
+  local nb_now; nb_now=$(dpkg-query -W -f='${Version}' netbird 2>/dev/null || true)
+  if [[ -n "${NETBIRD_PKG:-}" && -n "$nb_now" && "$nb_now" != "$NETBIRD_PKG" ]]; then
+    echo "  • Retour a NetBird $NETBIRD_PKG"
+    if apt-get install -y --allow-downgrades -o DPkg::Lock::Timeout=300 "netbird=$NETBIRD_PKG" >/dev/null 2>&1; then
+      systemctl restart netbird 2>/dev/null || netbird service restart >/dev/null 2>&1 || true
+      echo "  ✅ NetBird $NETBIRD_PKG restaure"
+    else
+      echo "  ⚠️  NetBird $NETBIRD_PKG non reinstalle (non bloquant)"
+    fi
+  fi
+
+  # 4. pm2 (paquet npm global)
   if [[ -n "${PM2_VERSION:-}" && "$(pm2_version)" != "$PM2_VERSION" ]]; then
     echo "  • Retour a pm2 $PM2_VERSION"
     npm install -g "pm2@$PM2_VERSION" >/dev/null 2>&1 && echo "  ✅ pm2 $(pm2_version)" \
       || echo "  ⚠️  pm2 $PM2_VERSION non reinstalle (non bloquant)"
   fi
 
-  # 4. Modules natifs : recompiler pour le Node remis en place (les node_modules
+  # 5. Modules natifs : recompiler pour le Node remis en place (les node_modules
   #    ont pu etre compiles pour le Node de la nouvelle version)
   if [[ "$(node_major)" != "$cur_major" ]]; then
     for dir in "$RYVIE_DIR/Ryvie-Back" "$RYVIE_DIR/Ryvie-Front"; do

@@ -36,6 +36,8 @@ fi
 
 # Moteur de sauvegarde (restic) : non bloquant, seules les sauvegardes en dépendent
 bash /opt/Ryvie/scripts/lifecycle/ensure-restic.sh || echo "⚠️  restic indisponible : les sauvegardes ne fonctionneront pas"
+# Client VPN NetBird : version minimale de versions.env (non bloquant, retour arriere si deconnexion)
+bash /opt/Ryvie/scripts/lifecycle/ensure-netbird.sh || echo "⚠️  Vérification de NetBird impossible"
 
 # Vérifier et corriger les permissions des node_modules existants si nécessaire
 echo "🔍 Vérification des node_modules existants..."

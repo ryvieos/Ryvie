@@ -15,7 +15,11 @@
 
 set -euo pipefail
 
-REQUIRED_MAJOR=26
+# Versions requises : scripts/lifecycle/versions.env (valeurs de secours si absent)
+VERSIONS_FILE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/versions.env"
+# shellcheck disable=SC1090
+[[ -f "$VERSIONS_FILE" ]] && source "$VERSIONS_FILE"
+REQUIRED_MAJOR="${NODE_MAJOR:-26}"
 RYVIE_DIR="/opt/Ryvie"
 KEYRING="/etc/apt/keyrings/nodesource.gpg"
 SOURCES_LIST="/etc/apt/sources.list.d/nodesource.list"
