@@ -126,7 +126,10 @@ app.use((req: any, res: any, next: any) => {
   }
   
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept');
+  // En-tetes personnalises a declarer ici, sinon le navigateur bloque la requete
+  // (front et API sur des ports differents) : X-Reauth-Token = confirmation du mot
+  // de passe (sauvegardes), X-Upload-Offset = reprise d'envoi (import de sauvegarde)
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, X-Reauth-Token, X-Upload-Offset');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   
   // Handle Private Network Access preflight requests (Chrome/Edge security feature)
@@ -157,6 +160,8 @@ const apiLimiter = rateLimit({
   // Skip rate limiting for certain endpoints if needed
   skip: (req) => {
     // Optionally skip rate limiting for health checks
+    // Les morceaux d'un envoi de sauvegarde (16 Mo chacun) ne doivent pas épuiser le quota
+    if (req.method === 'PUT' && req.path.startsWith('/backup/uploads/')) return true;
     return req.path === '/status' || req.path === '/api/status' || req.path === '/api/auth/health';
   }
 });
@@ -208,6 +213,10 @@ app.use('/api', healthRouter);
 // Mount AI (point central IA / LiteLLM) routes
 const aiRouter = require('./routes/ai/ai');
 app.use('/api', aiRouter);
+
+// Mount Backup (sauvegardes / restaurations, admin uniquement)
+const backupRouter = require('./routes/system/backup');
+app.use('/api', backupRouter);
 
 // Servir tous les fichiers JSON de configuration depuis /data/config/frontend-view/
 app.get('/config/:filename.json', (req, res) => {

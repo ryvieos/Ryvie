@@ -22,9 +22,35 @@ RYVIE_DIR="/opt/Ryvie"
 TEMP_DIR="$RYVIE_DIR/.update-staging"
 GITHUB_REPO="ryvieos/Ryvie"
 SNAPSHOT_PATH=""
+# Filet de securite : une fois le snapshot pris, toute erreur inattendue ou tout
+# arret brutal (SIGTERM...) declenche le rollback (voir arm_rollback_traps).
+ROLLBACK_ARMED=0
+ROLLING_BACK=0
 
 # Créer le dossier de logs s'il n'existe pas
 mkdir -p /data/logs
+
+# Etat persistant (survit a un redemarrage, hors de /data qui peut etre restaure) :
+#   update-in-progress : mise a jour en cours -> si la machine redemarre au milieu,
+#                        recover-interrupted-update.sh fait le rollback au boot
+#   last-update.json   : issue de la derniere mise a jour (succes, rollback...)
+STATE_DIR="/var/lib/ryvie"
+IN_PROGRESS="$STATE_DIR/update-in-progress"
+REPORT="$STATE_DIR/last-update.json"
+sudo install -d -m 0755 -o "$(id -un)" -g "$(id -gn)" "$STATE_DIR" 2>/dev/null || true
+FROM_VERSION=$(grep -oP '"version":\s*"\K[^"]+' "/opt/Ryvie/package.json" 2>/dev/null || echo "inconnue")
+
+# Une seule mise a jour a la fois (dossier-verrou avec PID ; un PID mort = verrou perime)
+LOCK_DIR="/tmp/ryvie-update.lock"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  OTHER=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  if [[ -n "$OTHER" ]] && kill -0 "$OTHER" 2>/dev/null; then
+    echo "❌ Une mise à jour est déjà en cours (PID $OTHER)"
+    exit 1
+  fi
+  rm -rf "$LOCK_DIR"; mkdir "$LOCK_DIR"
+fi
+echo $$ > "$LOCK_DIR/pid"
 
 LOG_FILE="/data/logs/update-$(date +%Y%m%d-%H%M%S).log"
 STATUS_FILE="/tmp/ryvie-update-status.json"
@@ -52,8 +78,28 @@ EOF
   log "$message"
 }
 
+# Rapport de la derniere mise a jour (lu par l'interface / pour diagnostic)
+write_report() {
+  local status="$1" reason="${2:-}"
+  cat > "$REPORT.tmp" <<EOF2
+{
+  "status": "$status",
+  "from": "$FROM_VERSION",
+  "target": "$TARGET_VERSION",
+  "mode": "$MODE",
+  "reason": "$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g')",
+  "snapshot": "$SNAPSHOT_PATH",
+  "log": "$LOG_FILE",
+  "date": "$(date -Iseconds)"
+}
+EOF2
+  mv -f "$REPORT.tmp" "$REPORT" 2>/dev/null || true
+}
+
 # Fonction de nettoyage
 cleanup() {
+  # Liberer le verrou s'il est a nous
+  [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$LOCK_DIR"
   if [[ -d "$TEMP_DIR" ]]; then
     log "🧹 Nettoyage du dossier temporaire..."
     rm -rf "$TEMP_DIR" || true
@@ -67,6 +113,12 @@ cleanup() {
 
 # Fonction de rollback
 rollback() {
+  # Une seule fois, et sans que ses propres erreurs relancent un rollback
+  if [[ "$ROLLING_BACK" -eq 1 ]]; then return 0; fi
+  ROLLING_BACK=1
+  trap - ERR TERM INT HUP
+  set +e
+
   echo ""
   echo "═══════════════════════════════════════════════════════════════"
   echo "⚠️  ERREUR DÉTECTÉE PENDANT LA MISE À JOUR"
@@ -77,11 +129,24 @@ rollback() {
   update_status "rollback" "Erreur détectée - Restauration en cours" 0
   log "❌ Erreur détectée, rollback en cours..."
   
+  # node_modules mis de cote pendant l'update : les remettre avant la restauration
+  for rel in Ryvie-Back/node_modules Ryvie-Front/node_modules; do
+    if [[ -n "${KEEP_DIR:-}" && -d "$KEEP_DIR/$rel" && ! -e "$RYVIE_DIR/$rel" ]]; then
+      mkdir -p "$RYVIE_DIR/$(dirname "$rel")" && mv "$KEEP_DIR/$rel" "$RYVIE_DIR/$rel"
+    fi
+  done
+
   if [[ -n "$SNAPSHOT_PATH" && -d "$SNAPSHOT_PATH" ]]; then
     log "🔄 Restauration du snapshot: $SNAPSHOT_PATH"
     log "📦 Restauration des données et du code..."
     
-    if sudo "$RYVIE_DIR/scripts/snapshots/rollback.sh" --set "$SNAPSHOT_PATH" --mode "$MODE" 2>&1 | tee -a "$LOG_FILE"; then
+    # rollback.sh le plus fiable disponible (le code de /opt/Ryvie peut etre incomplet)
+    local rb=""
+    for candidate in "$RYVIE_DIR/scripts/snapshots/rollback.sh" /usr/local/lib/ryvie/rollback.sh \
+                     "${STAGING_DIR:-/nonexistent}/scripts/snapshots/rollback.sh"; do
+      [[ -f "$candidate" ]] && { rb="$candidate"; break; }
+    done
+    if [[ -n "$rb" ]] && sudo bash "$rb" --set "$SNAPSHOT_PATH" --mode "$MODE" 2>&1 | tee -a "$LOG_FILE"; [[ -n "$rb" && "${PIPESTATUS[0]}" -eq 0 ]]; then
       echo ""
       echo "═══════════════════════════════════════════════════════════════"
       echo "✅ ROLLBACK TERMINÉ AVEC SUCCÈS"
@@ -90,6 +155,7 @@ rollback() {
       echo "═══════════════════════════════════════════════════════════════"
       echo ""
       log "✅ Rollback terminé avec succès"
+      write_report "rolled_back" "${ROLLBACK_REASON:-erreur pendant la mise a jour}"
     else
       echo ""
       echo "═══════════════════════════════════════════════════════════════"
@@ -99,6 +165,7 @@ rollback() {
       echo "═══════════════════════════════════════════════════════════════"
       echo ""
       log "❌ ERREUR CRITIQUE: Rollback échoué"
+      write_report "rollback_failed" "${ROLLBACK_REASON:-erreur pendant la mise a jour}"
     fi
   else
     log "⚠️ Pas de snapshot disponible pour rollback"
@@ -119,16 +186,71 @@ rollback() {
     echo "═══════════════════════════════════════════════════════════════"
     echo "⚠️  ROLLBACK PARTIEL"
     echo "📌 Pas de snapshot disponible, redémarrage du système actuel"
+    write_report "failed_no_snapshot" "${ROLLBACK_REASON:-erreur pendant la mise a jour}"
     echo "💡 Consultez les logs: $LOG_FILE"
     echo "═══════════════════════════════════════════════════════════════"
     echo ""
   fi
   
+  # Le rollback a eu lieu (ou a ete tente) : la mise a jour n'est plus "en cours"
+  rm -f "$IN_PROGRESS"
   cleanup
   exit 1
 }
 
-trap cleanup EXIT
+# Sortie du script : si elle se fait en erreur alors que le rollback est arme
+# (ex. erreur dans une fonction, que le trap ERR ne voit pas sans set -E),
+# on restaure quand meme ; sinon simple nettoyage.
+on_exit() {
+  local rc=$?
+  if [[ "$rc" -ne 0 && "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Sortie inattendue du script (code $rc)"
+    ROLLBACK_REASON="sortie inattendue (code $rc)"
+    rollback
+  fi
+  cleanup
+}
+trap on_exit EXIT
+
+# Arret brutal (SIGTERM de systemd, Ctrl+C...) : rollback si l'ancien code a pu
+# etre touche, sinon simple nettoyage. Avant ce correctif, un SIGTERM ne
+# declenchait que cleanup() : la box restait a moitie mise a jour et arretee.
+on_signal() {
+  local sig="$1"
+  if [[ "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Mise a jour interrompue par le signal $sig"
+    ROLLBACK_REASON="interrompue par le signal $sig"
+    rollback
+  fi
+  exit 143
+}
+
+# Erreur inattendue (set -e) apres le snapshot : rollback au lieu de laisser la
+# box sans code fonctionnel (ex. echec de copie apres suppression de l'ancien code).
+on_error() {
+  local line="$1" cmd="$2"
+  if [[ "$ROLLBACK_ARMED" -eq 1 && "$ROLLING_BACK" -eq 0 ]]; then
+    log "❌ Erreur inattendue ligne $line : $cmd"
+    ROLLBACK_REASON="erreur ligne $line : $cmd"
+    rollback
+  fi
+}
+
+arm_rollback_traps() {
+  ROLLBACK_ARMED=1
+  trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+  trap 'on_signal TERM' TERM
+  trap 'on_signal INT' INT
+  trap 'on_signal HUP' HUP
+}
+
+disarm_rollback_traps() {
+  ROLLBACK_ARMED=0
+  trap - ERR TERM INT HUP
+}
+
+# Avant le snapshot, rien n'est modifie : un arret = simple nettoyage
+trap 'cleanup; exit 143' TERM INT HUP
 
 # Créer un fichier flag pour indiquer qu'une mise à jour est en cours
 # Ce fichier sera utilisé par Caddy pour rediriger vers le monitoring
@@ -155,8 +277,32 @@ if echo "$SNAPSHOT_OUTPUT" | grep -q "SNAPSHOT_PATH="; then
   SNAPSHOT_PATH=$(echo "$SNAPSHOT_OUTPUT" | grep "SNAPSHOT_PATH=" | cut -d'=' -f2)
   log "✅ Snapshot créé: $SNAPSHOT_PATH"
 else
-  log "⚠️ Snapshot non créé, continuation sans filet de sécurité"
+  if [[ "${RYVIE_UPDATE_ALLOW_NO_SNAPSHOT:-0}" == "1" ]]; then
+    log "⚠️ Snapshot non créé, continuation SANS filet de sécurité (RYVIE_UPDATE_ALLOW_NO_SNAPSHOT=1)"
+  else
+    # Rien n'a encore ete modifie : on s'arrete proprement, la box reste intacte
+    log "❌ Snapshot impossible : mise à jour annulée, rien n'a été modifié"
+    update_status "error" "Mise à jour annulée : impossible de créer le snapshot de sécurité" 0
+    write_report "aborted_no_snapshot" "snapshot impossible"
+    exit 1
+  fi
 fi
+
+# Marqueur persistant : si la machine s'arrete pendant la suite, le rollback
+# sera fait au prochain demarrage (recover-interrupted-update.sh)
+cat > "$IN_PROGRESS" <<EOF2
+TARGET_VERSION=$TARGET_VERSION
+FROM_VERSION=$FROM_VERSION
+MODE=$MODE
+SNAPSHOT_PATH=$SNAPSHOT_PATH
+LOG_FILE=$LOG_FILE
+PID=$$
+STARTED=$(date -Iseconds)
+EOF2
+
+# A partir d'ici l'installation peut etre modifiee : toute erreur ou tout arret
+# brutal declenche le rollback (snapshot si disponible, sinon relance de l'existant)
+arm_rollback_traps
 
 # 2. Télécharger la release
 update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
@@ -186,8 +332,19 @@ tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR" --strip-components=1 >> "$LOG_FILE" 2
 log "✅ Extraction terminée"
 
 # 4. Supprimer l'ancien code (sauf /data, node_modules, .git)
+# Les node_modules de Ryvie-Back et Ryvie-Front sont mis de cote puis remis
+# (avant, ils partaient avec leur dossier : npm install complet a chaque update,
+# et un rollback sans Internet etait impossible).
 log "🗑️  Suppression de l'ancien code..."
 cd "$RYVIE_DIR"
+KEEP_DIR="$TEMP_DIR/keep"
+mkdir -p "$KEEP_DIR"
+for rel in Ryvie-Back/node_modules Ryvie-Front/node_modules; do
+  if [[ -d "$RYVIE_DIR/$rel" ]]; then
+    mkdir -p "$KEEP_DIR/$(dirname "$rel")"
+    mv "$RYVIE_DIR/$rel" "$KEEP_DIR/$rel"
+  fi
+done
 find . -maxdepth 1 -mindepth 1 \
   ! -name 'data' \
   ! -name 'node_modules' \
@@ -209,6 +366,11 @@ log "  Propriétaire actuel: $CURRENT_USER:$CURRENT_GROUP"
 # 6. Copier la nouvelle version
 update_status "applying" "Application de la nouvelle version" 55
 cp -rf "$STAGING_DIR"/* "$RYVIE_DIR/"
+for rel in Ryvie-Back/node_modules Ryvie-Front/node_modules; do
+  if [[ -d "$KEEP_DIR/$rel" && ! -e "$RYVIE_DIR/$rel" && -d "$RYVIE_DIR/$(dirname "$rel")" ]]; then
+    mv "$KEEP_DIR/$rel" "$RYVIE_DIR/$rel"
+  fi
+done
 log "✅ Nouvelle version appliquée"
 
 # 7. Restaurer les permissions
@@ -263,6 +425,7 @@ log "🔄 Lancement du script de démarrage en mode $MODE..."
 if [[ "$MODE" == "dev" ]]; then
   if ! bash "$RYVIE_DIR/scripts/lifecycle/dev.sh" >> "$LOG_FILE" 2>&1; then
     log "❌ Erreur lors du build/redémarrage en mode dev"
+    ROLLBACK_REASON="echec de dev.sh (installation, build ou demarrage)"
     log "⚠️  UNE ERREUR S'EST PRODUITE PENDANT LA MISE À JOUR"
     log "🔄 RETOUR À LA VERSION PRÉCÉDENTE EN COURS..."
     rollback
@@ -270,6 +433,7 @@ if [[ "$MODE" == "dev" ]]; then
 else
   if ! bash "$RYVIE_DIR/scripts/lifecycle/prod.sh" >> "$LOG_FILE" 2>&1; then
     log "❌ Erreur lors du build/redémarrage en mode prod"
+    ROLLBACK_REASON="echec de prod.sh (installation, build ou demarrage)"
     log "📋 Dernières lignes du log:"
     tail -n 50 "$LOG_FILE" | tee -a "$LOG_FILE"
     log "⚠️  UNE ERREUR S'EST PRODUITE PENDANT LA MISE À JOUR"
@@ -425,12 +589,18 @@ perform_health_check() {
 # Exécuter le health check
 if ! perform_health_check; then
   log "⚠️  UNE ERREUR S'EST PRODUITE AU DÉMARRAGE"
+  ROLLBACK_REASON="Ryvie ne demarre pas correctement (health check)"
   log "🔄 RETOUR À LA VERSION PRÉCÉDENTE EN COURS..."
   rollback
 fi
 
 update_status "restarting" "Redémarrage du système en cours..." 95
 log "📊 Le système fonctionne correctement, redémarrage en cours"
+
+# Mise a jour validee : plus de rollback automatique a partir d'ici
+disarm_rollback_traps
+rm -f "$IN_PROGRESS"
+write_report "success"
 
 # 11. Nettoyage
 cleanup

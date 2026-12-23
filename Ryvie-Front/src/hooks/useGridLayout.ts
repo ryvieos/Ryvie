@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { GRID_CONFIG } from '../config/appConfig';
-import { GridLayout, GridPosition, GridAnchors } from '../types';
+import type { GridLayout, GridPosition, GridAnchors } from '../types';
 
 interface GridItem {
   id: string;

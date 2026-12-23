@@ -39,15 +39,24 @@ else
 fi
 echo "ℹ️  netbird-data.json sera synchronisé automatiquement au démarrage du backend"
 
+# S'assurer que la version de Node.js requise est installee (avant tout npm install)
+if ! bash /opt/Ryvie/scripts/lifecycle/ensure-node.sh; then
+  echo "❌ Impossible d'installer la version de Node.js requise"
+  exit 1
+fi
+
+# Moteur de sauvegarde (restic) : non bloquant, seules les sauvegardes en dépendent
+bash /opt/Ryvie/scripts/lifecycle/ensure-restic.sh || echo "⚠️  restic indisponible : les sauvegardes ne fonctionneront pas"
+# Client VPN NetBird : version minimale de versions.env (non bloquant, retour arriere si deconnexion)
+bash /opt/Ryvie/scripts/lifecycle/ensure-netbird.sh || echo "⚠️  Vérification de NetBird impossible"
+
 # Installer les dépendances backend
 echo "📦 Installation des dépendances backend..."
-cd /opt/Ryvie/Ryvie-Back || exit 1
-npm install
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh install /opt/Ryvie/Ryvie-Back || exit 1
 
 # Installer les dépendances frontend
 echo "📦 Installation des dépendances frontend..."
-cd /opt/Ryvie/Ryvie-Front || exit 1
-npm install
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh install /opt/Ryvie/Ryvie-Front || exit 1
 
 # Générer les fichiers de configuration frontend
 echo "📝 Génération des fichiers de configuration frontend..."
@@ -55,8 +64,7 @@ bash /opt/Ryvie/scripts/lifecycle/generate-frontend-config.sh
 
 # Build initial du backend (nécessaire pour nodemon)
 echo "📦 Build initial du backend..."
-cd /opt/Ryvie/Ryvie-Back || exit 1
-npm run build
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh build /opt/Ryvie/Ryvie-Back || exit 1
 
 # Démarrer les processus dev
 echo "🚀 Démarrage des processus..."
@@ -64,6 +72,13 @@ pm2 start /opt/Ryvie/ecosystem.config.js --only ryvie-backend-dev,ryvie-frontend
 
 # Sauvegarder la config PM2
 pm2 save
+
+# Relancer le daemon PM2 sur le nouveau Node si ensure-node.sh l'a demande
+# (sans effet si on est dans le service PM2 lui-meme)
+bash /opt/Ryvie/scripts/lifecycle/pm2-refresh-node.sh || true
+
+# Filet de securite des mises a jour (rollback hors de /opt/Ryvie, reprise au boot)
+bash /opt/Ryvie/scripts/update/install-update-safety.sh || true
 
 echo ""
 echo "✅ Ryvie démarré en mode DEV"

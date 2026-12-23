@@ -1,4 +1,5 @@
 import React from 'react';
+import InfoTip from '../common/InfoTip';
 import axios from '../../utils/setupAxios';
 import urlsConfig from '../../config/urls';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -386,7 +387,10 @@ const AiSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
       {/* Carte fournisseur */}
       <div className="settings-card">
         <h3 className="ai-card-head">
-          <span>🤖 {t('settings.ai.title')}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, position: 'relative' }}>
+            🤖 {t('settings.ai.title')}
+            <InfoTip text={t('settings.ai.description')} label={t('settings.ai.infoLabel')} size={16} />
+          </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
             {configured && (
               <span className={`ai-gateway-pill ${enabled && status?.running ? 'on' : 'off'}`}>
@@ -405,9 +409,11 @@ const AiSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
             </label>
           </span>
         </h3>
-        <p className="setting-hint" style={{ marginBottom: 12 }}>
-          {enabled ? t('settings.ai.description') : t('settings.ai.disabledHint')}
-        </p>
+        {!enabled && (
+          <p className="setting-hint" style={{ marginBottom: 12 }}>
+            {t('settings.ai.disabledHint')}
+          </p>
+        )}
 
         {toast && (
           <div className={`status-message ${toast.type === 'success' ? 'success' : 'error'}`} style={{ marginBottom: 12 }}>

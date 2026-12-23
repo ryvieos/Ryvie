@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import { getCurrentUser } from '../utils/sessionManager';
 import frTranslations from '../i18n/fr.json';
 import enTranslations from '../i18n/en.json';

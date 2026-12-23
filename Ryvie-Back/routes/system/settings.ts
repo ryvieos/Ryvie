@@ -6,6 +6,7 @@ const { verifyToken, isAdmin } = require('../../middleware/auth');
 const { checkAllUpdates } = require('../../services/updates/updateCheckService');
 const { updateRyvie, updateApp, updateProgressEmitter } = require('../../services/updates/updateService');
 const { SETTINGS_FILE, NETBIRD_FILE } = require('../../config/paths');
+const { runDetached } = require('../../utils/detachedRun');
 const crypto = require('crypto');
 
 // Charger les paramètres
@@ -236,33 +237,23 @@ CREATED_AT=${new Date().toISOString()}
       fs.mkdirSync(logsDir, { recursive: true });
     }
     
-    // Démarrer le service en arrière-plan avec nohup et setsid pour survivre au redémarrage PM2
-    // Rediriger les logs vers /data/logs/update-monitor.log pour debugging
+    // Démarrer le moniteur HORS du service PM2 (unité systemd séparée) pour
+    // qu'il survive au redémarrage de PM2 pendant l'update (avec nohup/setsid il
+    // restait dans le cgroup de pm2-<user>.service et était tué avec lui).
+    // Logs : /data/logs/update-monitor.log
     const logFile = path.join(logsDir, 'update-monitor.log');
-    const startScript = path.join(tmpDir, 'start-monitor.sh');
-    const startScriptContent = `#!/bin/bash
-cd ${tmpDir}
-echo "=== Service Update Monitor démarré à $(date) ===" > ${logFile}
-echo "URL de retour: ${returnUrl}" >> ${logFile}
-nohup node ${monitorScript} > /dev/null 2>&1 &
-echo $!
-`;
-    
-    fs.writeFileSync(startScript, startScriptContent);
-    fs.chmodSync(startScript, '755');
-    
-    console.log('[settings] Script de démarrage créé:', startScript);
-    
-    // Lancer le script avec setsid pour créer une nouvelle session
-    const result = execSync(`setsid ${startScript}`, { encoding: 'utf8' }).trim();
-    const pid = parseInt(result);
-    
+    fs.writeFileSync(logFile, `=== Service Update Monitor démarré à ${new Date().toISOString()} ===\nURL de retour: ${returnUrl}\n`);
+
+    const { pid } = runDetached('ryvie-update-monitor', [process.execPath, monitorScript], { cwd: tmpDir });
+
     console.log('[settings] Service de monitoring démarré (PID:', pid, ')');
     console.log('[settings] Le service tournera sur le port 3001');
     console.log('[settings] Il se supprimera automatiquement après la mise à jour');
-    console.log('[settings] Le processus survivra au redémarrage PM2');
-    
+
     // Vérifier que le processus est bien lancé
+    if (!pid) {
+      throw new Error('Le processus de monitoring n\'a pas démarré correctement');
+    }
     try {
       execSync(`ps -p ${pid}`, { stdio: 'ignore' });
       console.log('[settings] ✓ Processus confirmé actif');

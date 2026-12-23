@@ -1,7 +1,7 @@
 import axios from '../utils/setupAxios';
 import urlsConfig from './urls';
 const { getServerUrl, registerAppPort } = urlsConfig;
-import { GridConfig, AppConfig, AppManifest } from '../types';
+import type { GridConfig, AppConfig, AppManifest } from '../types';
 
 import taskSettings from '../icons/task-settings.svg';
 import taskAppStore from '../icons/task-AppStore.png';

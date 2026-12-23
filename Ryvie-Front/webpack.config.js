@@ -72,6 +72,7 @@ module.exports = {
     // ✅ indispensable derrière un reverse proxy
     host: '0.0.0.0',
     allowedHosts: 'all', // ou: 'all' en dev
+    allowedOrigins: 'all', // webpack-dev-server 6 : conserve l'acces depuis toutes les origines (IP locale, Netbird...)
   
     // SPA (si tu fais du routing côté client)
     historyApiFallback: true,

@@ -17,6 +17,9 @@ coverage/
 .idea/
 *.local
 package-lock.json
+# Lockfiles versionnes : toutes les box installent exactement les memes versions
+!Ryvie-Front/package-lock.json
+!Ryvie-Back/package-lock.json
 Ryvie-Front/dist/
 Ryvie-Front/build/
 Ryvie-Front/node_modules/

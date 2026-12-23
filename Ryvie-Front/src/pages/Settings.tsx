@@ -3,8 +3,9 @@ import '../styles/pages/Settings.css';
 import { useNavigate } from 'react-router-dom';
 import axios from '../utils/setupAxios';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faServer, faHdd, faDatabase, faPlug, faGlobe, faCheck, faCopy, faNetworkWired, faLaptop, faCircle, faSpinner, faDesktop, faMobileScreen, faEye, faEyeSlash, faArrowLeft, faArrowRight, faTerminal } from '@fortawesome/free-solid-svg-icons';
+import { faServer, faHdd, faDatabase, faPlug, faGlobe, faCheck, faCopy, faNetworkWired, faLaptop, faCircle, faSpinner, faDesktop, faMobileScreen, faEye, faEyeSlash, faArrowLeft, faArrowRight, faTerminal, faCircleArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { faApple, faWindows, faLinux, faAndroid } from '@fortawesome/free-brands-svg-icons';
+import InfoTip from '../components/common/InfoTip';
 import { isElectron } from '../utils/platformUtils';
 import urlsConfig from '../config/urls';
 const { getServerUrl, getFrontendUrl } = urlsConfig;
@@ -140,29 +141,6 @@ const Settings = () => {
     },
   ]);
 
-  const [ryvieServers, setRyvieServers] = useState([
-    {
-      id: 1,
-      name: 'Serveur Paris',
-      location: 'Paris, France',
-      ping: '5ms',
-      status: 'online',
-    },
-    {
-      id: 2,
-      name: 'Serveur Londres',
-      location: 'London, UK',
-      ping: '15ms',
-      status: 'online',
-    },
-    {
-      id: 3,
-      name: 'Serveur New York',
-      location: 'New York, USA',
-      ping: '85ms',
-      status: 'online',
-    },
-  ]);
 
   const [changeStatus, setChangeStatus] = useState({ show: false, success: false });
   const [toasts, setToasts] = useState([]);
@@ -2968,10 +2946,7 @@ const Settings = () => {
                           </>
                         ) : (
                           <>
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M21 12a9 9 0 11-6.219-8.56"/>
-                              <polyline points="21 12 21 6 15 6"/>
-                            </svg>
+                            <FontAwesomeIcon icon={faCircleArrowUp} style={{ fontSize: 18 }} />
                             {t('settings.updateRyvie')}
                           </>
                         )}
@@ -3163,9 +3138,7 @@ const Settings = () => {
                                     </>
                                   ) : (
                                     <>
-                                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <path d="M21 12a9 9 0 11-6.219-8.56"/>
-                                      </svg>
+                                      <FontAwesomeIcon icon={faCircleArrowUp} style={{ fontSize: 14 }} />
                                       {t('settings.updateNow')}
                                     </>
                                   )}
@@ -3221,39 +3194,25 @@ const Settings = () => {
           </button>
         </div>
         <div className="storage-options">
-          {/* Choix du stockage (comme avant) */}
-          <div className="settings-card">
-            <h3>{t('settings.storageChoice')}</h3>
-            <div className="setting-item">
-              <label>{t('settings.primaryStorage')}</label>
-              <select
-                value={settings.storageLocation}
-                onChange={(e) => handleSettingChange('storageLocation', e.target.value)}
-              >
-                <option value="local">{t('settings.localServer')}</option>
-                <option value="hybrid">Hybride</option>
-              </select>
-            </div>
-            {settings.storageLocation === 'hybrid' && (
-              <div className="ryvie-servers">
-                <h4>{t('settings.availableRyvieServers')}</h4>
-                {ryvieServers.map(server => (
-                  <div key={server.id} className="server-item">
-                    <div className="server-info">
-                      <span className="server-name">{server.name}</span>
-                      <span className="server-location">{server.location}</span>
-                    </div>
-                    <div className="server-status-settings">
-                      <span className="ping">{server.ping}</span>
-                      <span className={`status-dot ${server.status}`}></span>
-                    </div>
-                  </div>
-                ))}
+          {/* Sauvegardes (admins uniquement, le backend le vérifie aussi). Remplace
+              l'ancien « Choix du stockage », qui n'était relié à rien. */}
+          {isAdmin && (
+            <div id="ryvie-backup" className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h3>
+                <FontAwesomeIcon icon={faDatabase} style={{ marginRight: '8px' }} />
+                {t('settings.backup.section')}
+              </h3>
+              <div style={{ color: '#666', fontSize: 14, lineHeight: 1.5, flex: 1 }}>
+                {t('settings.backup.manageHint')}
               </div>
-            )}
-          </div>
-
-          
+              <button
+                onClick={() => navigate('/settings/backups')}
+                style={{ alignSelf: 'flex-start', background: '#3b6fe0', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontSize: 14, cursor: 'pointer', fontWeight: 500 }}
+              >
+                {t('settings.backup.manage')} →
+              </button>
+            </div>
+          )}
 
           {/* Disques détectés (lecture seule) */}
           <div className="settings-card">
@@ -4062,10 +4021,8 @@ const Settings = () => {
           <h2>
             <FontAwesomeIcon icon={faTerminal} style={{ marginRight: '8px' }} />
             {t('settings.sshTitle')}
+            <span style={{ marginLeft: 8 }}><InfoTip text={t('settings.sshDescription')} label={t('settings.ai.infoLabel')} size={17} /></span>
           </h2>
-          <p className="setting-description" style={{ marginBottom: '16px', color: '#666' }}>
-            {t('settings.sshDescription')}
-          </p>
           <div className="settings-grid">
             <SshPanel accessMode={accessMode} />
           </div>

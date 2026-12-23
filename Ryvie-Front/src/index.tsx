@@ -10,6 +10,7 @@ import AuthCallback from './pages/AuthCallback';
 import FirstTimeSetup from './pages/FirstTimeSetup';
 import Settings from './pages/Settings';
 import StorageSettings from './pages/StorageSettings';
+import BackupPage from './pages/BackupPage';
 import Welcome from './pages/Welcome';
 import Userlogin from './pages/Connexion';
 import ServerRestarting from './pages/ServerRestarting';
@@ -128,6 +129,11 @@ const App = () => {
           <Route path="/settings/storage" element={
             <ProtectedRoute>
               <StorageSettings />
+            </ProtectedRoute>
+          } />
+          <Route path="/settings/backups" element={
+            <ProtectedRoute>
+              <BackupPage />
             </ProtectedRoute>
           } />
           <Route path="/setup/storage" element={<StorageSettings />} />
