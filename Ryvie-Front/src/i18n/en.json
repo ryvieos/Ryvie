@@ -893,6 +893,8 @@
       "safetyTitle": "Safety copies",
       "safetyCount": "{n} pre-restore state(s)",
       "safetyNone": "None",
+      "safetyAutoDelete": "deleted automatically after 7 days",
+      "audit_safety_autocleanup": "deleted backup safety copies older than 7 days",
       "safetyCleanupConfirm": "Permanently delete the safety copies?",
       "safetyCleaned": "Copies deleted.",
       "auditTitle": "Log",

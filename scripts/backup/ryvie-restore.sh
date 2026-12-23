@@ -8,7 +8,7 @@
 #   ryvie-restore.sh full      <source> [--snapshot ID] [options] remet TOUTE la box en état
 #   ryvie-restore.sh app <id>  <source> [--snapshot ID] [options] remet UNE app (données + config)
 #   ryvie-restore.sh path <chemin> <source> --to <dossier>        extrait un fichier/dossier (sans rien écraser)
-#   ryvie-restore.sh cleanup   [--all]                           supprime les copies de secours
+#   ryvie-restore.sh cleanup   [--all | --older-than JOURS]      supprime les copies de secours
 #   ryvie-restore.sh import    --file F.ryviebackup [--password-stdin] [--delete-source]   importe un fichier
 #   ryvie-restore.sh imports | import-delete <id>                liste / supprime les imports
 #
@@ -53,7 +53,7 @@ case "$CMD" in
 esac
 
 SRC_TARGET=""; SRC_REPO=""; SRC_PWD=""; SRC_ENV=""; SRC_KEY=""; SRC_PORT=""; ADHOC_COLD=0
-SNAP_WANT="latest"; HOST_FILTER=""; NEW_NB=0; NO_START=0; FORCE=0; ASSUME_YES=0; TO_DIR=""; CLEAN_ALL=0
+SNAP_WANT="latest"; HOST_FILTER=""; NEW_NB=0; NO_START=0; FORCE=0; ASSUME_YES=0; TO_DIR=""; CLEAN_ALL=0; CLEAN_OLDER=""
 PASSWORD_STDIN=0; SRC_IMPORT=""; IMPORT_FILE=""; DELETE_SOURCE=0; PWD_FROM_STDIN=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -74,6 +74,7 @@ while [ $# -gt 0 ]; do
     --json)                 JSON_OUT=1 ;;
     --to)                   shift; TO_DIR="${1:?}" ;;
     --all)                  CLEAN_ALL=1 ;;
+    --older-than)           shift; CLEAN_OLDER="${1:?}" ;;
     --import)               shift; SRC_IMPORT="${1:?}" ;;
     --password-stdin)       PASSWORD_STDIN=1 ;;
     --file)                 shift; IMPORT_FILE="${1:?}" ;;
@@ -672,6 +673,28 @@ cmd_cleanup() {
   local d list=()
   for d in "$RESTORE_WORK_ROOT"/*/; do [ -d "$d" ] && list+=("${d%/}"); done
   [ ${#list[@]} -gt 0 ] || { log "Aucune copie de secours."; return 0; }
+  # --older-than JOURS : seulement les copies plus anciennes (nettoyage automatique).
+  # L'age vient du nom du dossier (AAAAMMJJ-HHMMSS), sinon de sa date de modification.
+  if [ -n "$CLEAN_OLDER" ]; then
+    [[ "$CLEAN_OLDER" =~ ^[0-9]+$ ]] || die "--older-than attend un nombre de jours."
+    local limit name ts old=()
+    limit=$(( $(date +%s) - CLEAN_OLDER * 86400 ))
+    for d in "${list[@]}"; do
+      name=$(basename "$d")
+      if [[ "$name" =~ ^([0-9]{8})-([0-9]{2})([0-9]{2})([0-9]{2}) ]]; then
+        ts=$(date -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s 2>/dev/null || echo 0)
+      else
+        ts=$(stat -c %Y "$d" 2>/dev/null || echo 0)
+      fi
+      [ "$ts" -gt 0 ] && [ "$ts" -lt "$limit" ] && old+=("$d")
+    done
+    if [ ${#old[@]} -eq 0 ]; then
+      log "Aucune copie de secours de plus de $CLEAN_OLDER jours."
+      [ "$JSON_OUT" = 1 ] && jq -nc '{ok:true, deleted:0}'
+      return 0
+    fi
+    list=("${old[@]}"); CLEAN_ALL=1
+  fi
   if [ "$CLEAN_ALL" != 1 ]; then
     log "Copies de secours présentes (supprimez-les avec --all) :"
     for d in "${list[@]}"; do printf '   · %s  %s\n' "$(basename "$d")" "$(jq -r '"\(.command) \(.app) snapshot " + (.snapshot[0:8])' "$d/restore.json" 2>/dev/null)" >&2; done
@@ -681,6 +704,8 @@ cmd_cleanup() {
   for d in "${list[@]}"; do log "  suppression de $(basename "$d")"; delete_tree "$d"; done
   rmdir "$RESTORE_WORK_ROOT" 2>/dev/null || true
   log "✅ Copies de secours supprimées."
+  [ -n "$CLEAN_OLDER" ] && [ "$JSON_OUT" = 1 ] && jq -nc --argjson n "${#list[@]}" '{ok:true, deleted:$n}'
+  return 0
 }
 
 
