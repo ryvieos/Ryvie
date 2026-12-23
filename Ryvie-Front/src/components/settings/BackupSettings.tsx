@@ -804,7 +804,7 @@ const SettingsTab: React.FC<{
             <div className="bk-type-icon"><FontAwesomeIcon icon={faBoxArchive} /></div>
             <div>
               <div className="bk-tile-title">{tb('safetyTitle')}</div>
-              <div className="bk-tile-sub">{status.safetyCopies.length ? tb('safetyCount', { n: status.safetyCopies.length }) : tb('safetyNone')}</div>
+              <div className="bk-tile-sub">{status.safetyCopies.length ? tb('safetyCount', { n: status.safetyCopies.length }) : tb('safetyNone')} · {tb('safetyAutoDelete')}</div>
             </div>
           </div>
           {status.safetyCopies.length > 0 && <button className="bk-btn danger sm" onClick={cleanup}><FontAwesomeIcon icon={faTrash} /> {t('common.delete')}</button>}

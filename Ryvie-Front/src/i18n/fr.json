@@ -900,6 +900,8 @@
       "safetyTitle": "Copies de secours",
       "safetyCount": "{n} état(s) d'avant restauration",
       "safetyNone": "Aucune",
+      "safetyAutoDelete": "supprim\u00e9es automatiquement apr\u00e8s 7 jours",
+      "audit_safety_autocleanup": "a supprimé les copies de secours de plus de 7 jours",
       "safetyCleanupConfirm": "Supprimer définitivement les copies de secours ?",
       "safetyCleaned": "Copies supprimées.",
       "auditTitle": "Journal",

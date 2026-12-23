@@ -81,6 +81,7 @@ Les clouds classiques (Google Drive, iCloud, Dropbox…) sont pratiques mais **l
 | **Accès à distance + IP publique** | Tunnel VPN privé (Netbird) et génération d'adresse publique pour exposer vos apps, sans ouvrir de port ni configurer votre box. |
 | **Stockage RAID géré** | Création/migration de RAID (mdadm), suivi SMART, extension à chaud, déplacement de Docker entre disques/partitions, le tout depuis l'interface. |
 | **Passerelle IA privée** | Un fournisseur LLM (LiteLLM) connecté une fois, partagé par vos apps, votre clé jamais exposée. Désactivable pour économiser de la RAM. |
+| **Sauvegarde et restauration** | Sauvegardes chiffrées (restic) de toute la box ou d’une app vers un disque, un NAS ou S3, planifiées ou à la demande ; restauration sur la même machine ou une nouvelle. |
 | **Monitoring temps réel** | État du système en direct via Socket.IO. |
 | **Personnalisation** | Thèmes, fond d'écran et disposition, par utilisateur. |
 | **Déploiement flexible** | Sur un VPS ou une machine physique, via l'OS Ryvie. |

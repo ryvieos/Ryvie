@@ -478,6 +478,25 @@ async function deleteImport(importId: string) {
   return runJson('restore', ['import-delete', importId, '--json']);
 }
 
+// Copies de secours des restaurations (/data/.ryvie-restore) : supprimées
+// automatiquement après 7 jours (elles pèsent la taille de ce qui a été restauré).
+const SAFETY_COPY_MAX_DAYS = 7;
+async function autoCleanupSafetyCopies() {
+  try {
+    const r = await runJson('restore', ['cleanup', '--older-than', String(SAFETY_COPY_MAX_DAYS), '--json'],
+      { timeoutMs: 900000 }, 'Nettoyage automatique des copies de secours impossible');
+    if (r?.deleted) {
+      console.log(`[backup] ${r.deleted} copie(s) de secours de plus de ${SAFETY_COPY_MAX_DAYS} jours supprimée(s)`);
+      audit({ uid: 'système' }, 'safety.autocleanup', { deleted: r.deleted, olderThanDays: SAFETY_COPY_MAX_DAYS });
+    }
+  } catch (e: any) {
+    // Ex. une sauvegarde ou une restauration en cours (verrou) : nouvel essai demain
+    console.warn('[backup] nettoyage automatique des copies de secours :', e?.message);
+  }
+}
+setTimeout(autoCleanupSafetyCopies, 10 * 60 * 1000).unref();
+setInterval(autoCleanupSafetyCopies, 24 * 3600 * 1000).unref();
+
 // Envois abandonnés (backend redémarré ou navigateur fermé) : nettoyés après 48 h
 setInterval(() => {
   const limit = Date.now() - 48 * 3600 * 1000;

@@ -44,7 +44,8 @@ FROM_VERSION=$(grep -oP '"version":\s*"\K[^"]+' "/opt/Ryvie/package.json" 2>/dev
 LOCK_DIR="/tmp/ryvie-update.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   OTHER=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-  if [[ -n "$OTHER" ]] && kill -0 "$OTHER" 2>/dev/null; then
+  # Meme PID = relais depuis l'ancien script (exec) : le verrou est deja a nous
+  if [[ -n "$OTHER" && "$OTHER" != "$$" ]] && kill -0 "$OTHER" 2>/dev/null; then
     echo "❌ Une mise à jour est déjà en cours (PID $OTHER)"
     exit 1
   fi
@@ -52,7 +53,8 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 fi
 echo $$ > "$LOCK_DIR/pid"
 
-LOG_FILE="/data/logs/update-$(date +%Y%m%d-%H%M%S).log"
+# En relais (voir plus bas), on continue dans le log de l'ancien script
+LOG_FILE="${RYVIE_UPDATE_LOG:-/data/logs/update-$(date +%Y%m%d-%H%M%S).log}"
 STATUS_FILE="/tmp/ryvie-update-status.json"
 
 # Fonction de logging
@@ -268,9 +270,67 @@ log "Mode: $MODE"
 log "Log file: $LOG_FILE"
 log "═══════════════════════════════════════════════════════════════"
 
-# 1. Créer un snapshot de sécurité
-update_status "snapshot" "Création du snapshot de sécurité" 10
-SNAPSHOT_OUTPUT=$(sudo "$RYVIE_DIR/scripts/snapshots/snapshot.sh" 2>&1 || true)
+# ---------------------------------------------------------------------------
+# RELAIS : le script INSTALLE ne fait que telecharger et extraire la nouvelle
+# version (rien n'est modifie), puis passe la main au script de cette nouvelle
+# version, qui fait tout le reste (snapshot, remplacement, rollback...). Un bug
+# de la logique de mise a jour est ainsi toujours corrige par la version qui
+# s'installe. Contrat a garder dans les versions suivantes : arguments
+# "<version> --mode dev|prod" et variables RYVIE_UPDATE_HANDOFF=1,
+# RYVIE_UPDATE_STAGING (dossier extrait), RYVIE_UPDATE_LOG (log en cours).
+# ---------------------------------------------------------------------------
+if [[ "${RYVIE_UPDATE_HANDOFF:-0}" == "1" && -d "${RYVIE_UPDATE_STAGING:-}" ]]; then
+  STAGING_DIR="$RYVIE_UPDATE_STAGING"
+  log "↪️  Relais reçu : la mise à jour continue avec le script de la version $TARGET_VERSION"
+else
+  # 1. Télécharger la release (rien n'est encore modifié : un échec ici arrête
+  #    simplement la mise à jour)
+  update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
+
+  # Nettoyer et créer le dossier temporaire
+  [[ -d "$TEMP_DIR" ]] && rm -rf "$TEMP_DIR"
+  mkdir -p "$TEMP_DIR"
+
+  # URL du tarball auto-généré par GitHub
+  TARBALL_URL="https://api.github.com/repos/$GITHUB_REPO/tarball/$TARGET_VERSION"
+  TARBALL_PATH="$TEMP_DIR/$TARGET_VERSION.tar.gz"
+
+  # Télécharger (avec token si disponible)
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    curl -fL -H "Authorization: token $GITHUB_TOKEN" -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+  else
+    curl -fL -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+  fi
+
+  log "✅ Téléchargement terminé"
+
+  # 2. Extraire l'archive
+  update_status "extracting" "Extraction des fichiers" 40
+  STAGING_DIR="$TEMP_DIR/extracted"
+  mkdir -p "$STAGING_DIR"
+  tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR" --strip-components=1 >> "$LOG_FILE" 2>&1
+  log "✅ Extraction terminée"
+
+  # Passage de relais au script de la nouvelle version, s'il sait le prendre
+  NEW_SCRIPT="$STAGING_DIR/scripts/update/update-and-restart.sh"
+  if [[ -f "$NEW_SCRIPT" ]] && grep -q 'RYVIE_UPDATE_HANDOFF' "$NEW_SCRIPT"; then
+    log "↪️  Relais vers le script de mise à jour de la version $TARGET_VERSION"
+    trap - EXIT TERM INT HUP   # le dossier temporaire et le verrou passent au nouveau script
+    export RYVIE_UPDATE_HANDOFF=1 RYVIE_UPDATE_STAGING="$STAGING_DIR" RYVIE_UPDATE_LOG="$LOG_FILE"
+    exec bash "$NEW_SCRIPT" "$TARGET_VERSION" --mode "$MODE"
+  fi
+  log "ℹ️  Le script de la version $TARGET_VERSION ne prend pas le relais : il continue ici"
+fi
+
+# 3. Créer un snapshot de sécurité, avec le snapshot.sh de la NOUVELLE version
+#    s'il existe : un bug du snapshot est ainsi corrigé par la version qui
+#    s'installe (avant, le snapshot.sh installé, appelé avant le téléchargement,
+#    pouvait bloquer toutes les mises à jour, sans possibilité de correctif).
+update_status "snapshot" "Création du snapshot de sécurité" 45
+SNAPSHOT_SH="$STAGING_DIR/scripts/snapshots/snapshot.sh"
+[[ -f "$SNAPSHOT_SH" ]] || SNAPSHOT_SH="$RYVIE_DIR/scripts/snapshots/snapshot.sh"
+log "  Script de snapshot : $SNAPSHOT_SH"
+SNAPSHOT_OUTPUT=$(sudo bash "$SNAPSHOT_SH" 2>&1 || true)
 echo "$SNAPSHOT_OUTPUT" >> "$LOG_FILE"
 
 if echo "$SNAPSHOT_OUTPUT" | grep -q "SNAPSHOT_PATH="; then
@@ -282,7 +342,8 @@ else
   else
     # Rien n'a encore ete modifie : on s'arrete proprement, la box reste intacte
     log "❌ Snapshot impossible : mise à jour annulée, rien n'a été modifié"
-    update_status "error" "Mise à jour annulée : impossible de créer le snapshot de sécurité" 0
+    log "   (détails ci-dessus ; vérifiez l'espace disque et les copies de secours des restaurations)"
+    update_status "error" "Mise à jour annulée : impossible de créer le snapshot de sécurité (rien n'a été modifié)" 0
     write_report "aborted_no_snapshot" "snapshot impossible"
     exit 1
   fi
@@ -303,33 +364,6 @@ EOF2
 # A partir d'ici l'installation peut etre modifiee : toute erreur ou tout arret
 # brutal declenche le rollback (snapshot si disponible, sinon relance de l'existant)
 arm_rollback_traps
-
-# 2. Télécharger la release
-update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
-
-# Nettoyer et créer le dossier temporaire
-[[ -d "$TEMP_DIR" ]] && rm -rf "$TEMP_DIR"
-mkdir -p "$TEMP_DIR"
-
-# URL du tarball auto-généré par GitHub
-TARBALL_URL="https://api.github.com/repos/$GITHUB_REPO/tarball/$TARGET_VERSION"
-TARBALL_PATH="$TEMP_DIR/$TARGET_VERSION.tar.gz"
-
-# Télécharger (avec token si disponible)
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  curl -L -H "Authorization: token $GITHUB_TOKEN" -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
-else
-  curl -L -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
-fi
-
-log "✅ Téléchargement terminé"
-
-# 3. Extraire l'archive
-update_status "extracting" "Extraction des fichiers" 40
-STAGING_DIR="$TEMP_DIR/extracted"
-mkdir -p "$STAGING_DIR"
-tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR" --strip-components=1 >> "$LOG_FILE" 2>&1
-log "✅ Extraction terminée"
 
 # 4. Supprimer l'ancien code (sauf /data, node_modules, .git)
 # Les node_modules de Ryvie-Back et Ryvie-Front sont mis de cote puis remis

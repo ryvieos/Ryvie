@@ -155,8 +155,19 @@ echo "💾 sync disque..."
 sync
 
 # ---- Lister les sous-volumes DIRECTS de /data (exclure 'snapshot') ----------
-# btrfs subvolume list -o /data => ne liste que les subvolumes dont le parent est /data
-mapfile -t SUBVOLS < <(btrfs subvolume list -o "$DATA_ROOT" | awk '{print $NF}' | sed 's|^/||' )
+# On parcourt les dossiers DIRECTS de /data et on garde les vrais sous-volumes.
+# (Avant : `btrfs subvolume list -o /data` + basename. Cette liste contient aussi
+# des sous-volumes imbriques, ex. la copie de secours d'une restauration
+# /data/.ryvie-restore/<date>/old/apps : "apps" etait alors traite deux fois et
+# le 2e snapshot echouait ("Read-only file system"), bloquant toute mise a jour.)
+# Exclus : dossiers caches (.ryvie-restore, .update-staging...) et "snapshot".
+SUBVOLS=()
+for dir in "$DATA_ROOT"/*/; do
+  dir="${dir%/}"; name="$(basename "$dir")"
+  [[ -d "$dir" && ! -L "$dir" ]] || continue
+  [[ "$name" == snapshot ]] && continue
+  btrfs subvolume show "$dir" &>/dev/null && SUBVOLS+=("$name")
+done
 
 if [[ ${#SUBVOLS[@]} -eq 0 ]]; then
   echo "ℹ️ Aucun sous-volume direct détecté sous /data."
@@ -171,7 +182,10 @@ for relpath in "${SUBVOLS[@]}"; do
   SRC="$DATA_ROOT/$name"
   DST="$SET_DIR/$name"
 
-  if sudo btrfs subvolume show "$SRC" &>/dev/null; then
+  if [[ -e "$DST" ]]; then
+    # Jamais de snapshot dans un snapshot existant (il serait imbrique dedans)
+    echo "  • $name : déjà présent dans le set, ignoré"
+  elif sudo btrfs subvolume show "$SRC" &>/dev/null; then
     echo "  • $name"
     sudo btrfs subvolume snapshot -r "$SRC" "$DST"
   else
@@ -212,7 +226,10 @@ fi
 
 # ---- Etat systeme (Node.js, depot NodeSource, restic, pm2) --------------------
 # Pour qu'un rollback remette aussi les outils qu'une mise a jour a pu changer.
-STATE_SH="$RYVIE_DIR/scripts/update/system-state.sh"
+# Le system-state.sh qui accompagne CE snapshot.sh (celui de la nouvelle version
+# quand la mise a jour l'appelle depuis son dossier temporaire), sinon l'installe
+STATE_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../update/system-state.sh"
+[[ -f "$STATE_SH" ]] || STATE_SH="$RYVIE_DIR/scripts/update/system-state.sh"
 if [[ -f "$STATE_SH" ]]; then
   echo "🧰 Sauvegarde de l'état système..."
   bash "$STATE_SH" save "$SET_DIR" || echo "  ⚠️  État système non sauvegardé (non bloquant)"
