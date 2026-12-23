@@ -140,29 +140,6 @@ const Settings = () => {
     },
   ]);
 
-  const [ryvieServers, setRyvieServers] = useState([
-    {
-      id: 1,
-      name: 'Serveur Paris',
-      location: 'Paris, France',
-      ping: '5ms',
-      status: 'online',
-    },
-    {
-      id: 2,
-      name: 'Serveur Londres',
-      location: 'London, UK',
-      ping: '15ms',
-      status: 'online',
-    },
-    {
-      id: 3,
-      name: 'Serveur New York',
-      location: 'New York, USA',
-      ping: '85ms',
-      status: 'online',
-    },
-  ]);
 
   const [changeStatus, setChangeStatus] = useState({ show: false, success: false });
   const [toasts, setToasts] = useState([]);
@@ -3221,39 +3198,25 @@ const Settings = () => {
           </button>
         </div>
         <div className="storage-options">
-          {/* Choix du stockage (comme avant) */}
-          <div className="settings-card">
-            <h3>{t('settings.storageChoice')}</h3>
-            <div className="setting-item">
-              <label>{t('settings.primaryStorage')}</label>
-              <select
-                value={settings.storageLocation}
-                onChange={(e) => handleSettingChange('storageLocation', e.target.value)}
-              >
-                <option value="local">{t('settings.localServer')}</option>
-                <option value="hybrid">Hybride</option>
-              </select>
-            </div>
-            {settings.storageLocation === 'hybrid' && (
-              <div className="ryvie-servers">
-                <h4>{t('settings.availableRyvieServers')}</h4>
-                {ryvieServers.map(server => (
-                  <div key={server.id} className="server-item">
-                    <div className="server-info">
-                      <span className="server-name">{server.name}</span>
-                      <span className="server-location">{server.location}</span>
-                    </div>
-                    <div className="server-status-settings">
-                      <span className="ping">{server.ping}</span>
-                      <span className={`status-dot ${server.status}`}></span>
-                    </div>
-                  </div>
-                ))}
+          {/* Sauvegardes (admins uniquement, le backend le vérifie aussi). Remplace
+              l'ancien « Choix du stockage », qui n'était relié à rien. */}
+          {isAdmin && (
+            <div id="ryvie-backup" className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h3>
+                <FontAwesomeIcon icon={faDatabase} style={{ marginRight: '8px' }} />
+                {t('settings.backup.section')}
+              </h3>
+              <div style={{ color: '#666', fontSize: 14, lineHeight: 1.5, flex: 1 }}>
+                {t('settings.backup.manageHint')}
               </div>
-            )}
-          </div>
-
-          
+              <button
+                onClick={() => navigate('/settings/backups')}
+                style={{ alignSelf: 'flex-start', background: '#3b6fe0', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontSize: 14, cursor: 'pointer', fontWeight: 500 }}
+              >
+                {t('settings.backup.manage')} →
+              </button>
+            </div>
+          )}
 
           {/* Disques détectés (lecture seule) */}
           <div className="settings-card">
@@ -3396,29 +3359,6 @@ const Settings = () => {
           </div>
         </div>
       </section>
-
-      {/* Section Sauvegardes — admins uniquement (le backend le vérifie aussi) */}
-      {isAdmin && (
-        <section id="ryvie-backup" className="settings-section">
-          <h2>
-            <FontAwesomeIcon icon={faDatabase} style={{ marginRight: '8px' }} />
-            {t('settings.backup.section')}
-          </h2>
-          <div className="settings-grid">
-            <div className="settings-card" style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 220, color: '#666', fontSize: 14, lineHeight: 1.5 }}>
-                {t('settings.backup.manageHint')}
-              </div>
-              <button
-                onClick={() => navigate('/settings/backups')}
-                style={{ background: '#3b6fe0', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontSize: 14, cursor: 'pointer', fontWeight: 500 }}
-              >
-                {t('settings.backup.manage')} →
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* Section Clé de connexion Ryvie Connect (Admin uniquement) */}
       {isAdmin && setupKey && (
