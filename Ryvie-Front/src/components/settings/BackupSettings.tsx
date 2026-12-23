@@ -334,7 +334,9 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
         <PasswordModal t={t} title={tb('reauthTitle')} icon={faShieldHalved} hint={tb('reauthHint')} autoComplete="current-password"
           onClose={() => { reauth.resolve(null); setReauth(null); }}
           onSubmit={async (pw) => {
-            const r = await axios.post(`${serverUrl}/api/backup/reauth`, { password: pw }, { timeout: 20000 })
+            // _noAuthRedirect : une erreur ici (mot de passe refuse...) s'affiche dans la
+            // fenetre ; elle ne doit ni deconnecter ni etre rejouee par l'intercepteur global
+            const r = await axios.post(`${serverUrl}/api/backup/reauth`, { password: pw }, { timeout: 20000, _noAuthRedirect: true } as any)
               .catch((err: any) => { throw new Error(err?.response?.data?.error || tb('reauthError')); });
             reauthRef.current = { token: r.data.reauthToken, exp: Date.now() + r.data.expiresIn * 1000 };
             reauth.resolve(r.data.reauthToken); setReauth(null);
