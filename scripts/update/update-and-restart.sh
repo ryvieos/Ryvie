@@ -44,7 +44,8 @@ FROM_VERSION=$(grep -oP '"version":\s*"\K[^"]+' "/opt/Ryvie/package.json" 2>/dev
 LOCK_DIR="/tmp/ryvie-update.lock"
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   OTHER=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-  if [[ -n "$OTHER" ]] && kill -0 "$OTHER" 2>/dev/null; then
+  # Meme PID = relais depuis l'ancien script (exec) : le verrou est deja a nous
+  if [[ -n "$OTHER" && "$OTHER" != "$$" ]] && kill -0 "$OTHER" 2>/dev/null; then
     echo "❌ Une mise à jour est déjà en cours (PID $OTHER)"
     exit 1
   fi
@@ -52,7 +53,8 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 fi
 echo $$ > "$LOCK_DIR/pid"
 
-LOG_FILE="/data/logs/update-$(date +%Y%m%d-%H%M%S).log"
+# En relais (voir plus bas), on continue dans le log de l'ancien script
+LOG_FILE="${RYVIE_UPDATE_LOG:-/data/logs/update-$(date +%Y%m%d-%H%M%S).log}"
 STATUS_FILE="/tmp/ryvie-update-status.json"
 
 # Fonction de logging
@@ -268,33 +270,57 @@ log "Mode: $MODE"
 log "Log file: $LOG_FILE"
 log "═══════════════════════════════════════════════════════════════"
 
-# 1. Télécharger la release (rien n'est encore modifié : un échec ici arrête
-#    simplement la mise à jour)
-update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
-
-# Nettoyer et créer le dossier temporaire
-[[ -d "$TEMP_DIR" ]] && rm -rf "$TEMP_DIR"
-mkdir -p "$TEMP_DIR"
-
-# URL du tarball auto-généré par GitHub
-TARBALL_URL="https://api.github.com/repos/$GITHUB_REPO/tarball/$TARGET_VERSION"
-TARBALL_PATH="$TEMP_DIR/$TARGET_VERSION.tar.gz"
-
-# Télécharger (avec token si disponible)
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  curl -fL -H "Authorization: token $GITHUB_TOKEN" -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+# ---------------------------------------------------------------------------
+# RELAIS : le script INSTALLE ne fait que telecharger et extraire la nouvelle
+# version (rien n'est modifie), puis passe la main au script de cette nouvelle
+# version, qui fait tout le reste (snapshot, remplacement, rollback...). Un bug
+# de la logique de mise a jour est ainsi toujours corrige par la version qui
+# s'installe. Contrat a garder dans les versions suivantes : arguments
+# "<version> --mode dev|prod" et variables RYVIE_UPDATE_HANDOFF=1,
+# RYVIE_UPDATE_STAGING (dossier extrait), RYVIE_UPDATE_LOG (log en cours).
+# ---------------------------------------------------------------------------
+if [[ "${RYVIE_UPDATE_HANDOFF:-0}" == "1" && -d "${RYVIE_UPDATE_STAGING:-}" ]]; then
+  STAGING_DIR="$RYVIE_UPDATE_STAGING"
+  log "↪️  Relais reçu : la mise à jour continue avec le script de la version $TARGET_VERSION"
 else
-  curl -fL -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+  # 1. Télécharger la release (rien n'est encore modifié : un échec ici arrête
+  #    simplement la mise à jour)
+  update_status "downloading" "Téléchargement de la version $TARGET_VERSION" 30
+
+  # Nettoyer et créer le dossier temporaire
+  [[ -d "$TEMP_DIR" ]] && rm -rf "$TEMP_DIR"
+  mkdir -p "$TEMP_DIR"
+
+  # URL du tarball auto-généré par GitHub
+  TARBALL_URL="https://api.github.com/repos/$GITHUB_REPO/tarball/$TARGET_VERSION"
+  TARBALL_PATH="$TEMP_DIR/$TARGET_VERSION.tar.gz"
+
+  # Télécharger (avec token si disponible)
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    curl -fL -H "Authorization: token $GITHUB_TOKEN" -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+  else
+    curl -fL -o "$TARBALL_PATH" "$TARBALL_URL" >> "$LOG_FILE" 2>&1
+  fi
+
+  log "✅ Téléchargement terminé"
+
+  # 2. Extraire l'archive
+  update_status "extracting" "Extraction des fichiers" 40
+  STAGING_DIR="$TEMP_DIR/extracted"
+  mkdir -p "$STAGING_DIR"
+  tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR" --strip-components=1 >> "$LOG_FILE" 2>&1
+  log "✅ Extraction terminée"
+
+  # Passage de relais au script de la nouvelle version, s'il sait le prendre
+  NEW_SCRIPT="$STAGING_DIR/scripts/update/update-and-restart.sh"
+  if [[ -f "$NEW_SCRIPT" ]] && grep -q 'RYVIE_UPDATE_HANDOFF' "$NEW_SCRIPT"; then
+    log "↪️  Relais vers le script de mise à jour de la version $TARGET_VERSION"
+    trap - EXIT TERM INT HUP   # le dossier temporaire et le verrou passent au nouveau script
+    export RYVIE_UPDATE_HANDOFF=1 RYVIE_UPDATE_STAGING="$STAGING_DIR" RYVIE_UPDATE_LOG="$LOG_FILE"
+    exec bash "$NEW_SCRIPT" "$TARGET_VERSION" --mode "$MODE"
+  fi
+  log "ℹ️  Le script de la version $TARGET_VERSION ne prend pas le relais : il continue ici"
 fi
-
-log "✅ Téléchargement terminé"
-
-# 2. Extraire l'archive
-update_status "extracting" "Extraction des fichiers" 40
-STAGING_DIR="$TEMP_DIR/extracted"
-mkdir -p "$STAGING_DIR"
-tar -xzf "$TARBALL_PATH" -C "$STAGING_DIR" --strip-components=1 >> "$LOG_FILE" 2>&1
-log "✅ Extraction terminée"
 
 # 3. Créer un snapshot de sécurité, avec le snapshot.sh de la NOUVELLE version
 #    s'il existe : un bug du snapshot est ainsi corrigé par la version qui
