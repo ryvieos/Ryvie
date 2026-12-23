@@ -126,7 +126,10 @@ app.use((req: any, res: any, next: any) => {
   }
   
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept');
+  // En-tetes personnalises a declarer ici, sinon le navigateur bloque la requete
+  // (front et API sur des ports differents) : X-Reauth-Token = confirmation du mot
+  // de passe (sauvegardes), X-Upload-Offset = reprise d'envoi (import de sauvegarde)
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, X-Reauth-Token, X-Upload-Offset');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   
   // Handle Private Network Access preflight requests (Chrome/Edge security feature)
