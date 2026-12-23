@@ -210,6 +210,14 @@ else
   echo "  ⚠️  $RYVIE_DIR introuvable, backup du code ignoré"
 fi
 
+# ---- Etat systeme (Node.js, depot NodeSource, restic, pm2) --------------------
+# Pour qu'un rollback remette aussi les outils qu'une mise a jour a pu changer.
+STATE_SH="$RYVIE_DIR/scripts/update/system-state.sh"
+if [[ -f "$STATE_SH" ]]; then
+  echo "🧰 Sauvegarde de l'état système..."
+  bash "$STATE_SH" save "$SET_DIR" || echo "  ⚠️  État système non sauvegardé (non bloquant)"
+fi
+
 # ---- Reprendre Docker -------------------------------------------------------
 if [[ $DOCKER_ACTIVE -eq 1 ]]; then
   echo "▶️  Reprise des conteneurs Docker..."

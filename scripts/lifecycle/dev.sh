@@ -78,6 +78,9 @@ pm2 save
 # (sans effet si on est dans le service PM2 lui-meme)
 bash /opt/Ryvie/scripts/lifecycle/pm2-refresh-node.sh || true
 
+# Filet de securite des mises a jour (rollback hors de /opt/Ryvie, reprise au boot)
+bash /opt/Ryvie/scripts/update/install-update-safety.sh || true
+
 echo ""
 echo "✅ Ryvie démarré en mode DEV"
 echo ""
