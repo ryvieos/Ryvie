@@ -523,6 +523,11 @@ export_cleanup() {
   [ -n "$EXPORT_WORK" ] && [[ "$EXPORT_WORK" == "$DATA_ROOT"/snapshot/backups/export-* ]] && rm -rf -- "${EXPORT_WORK:?}"
   stage_destroy; target_close
 }
+# Reperes d'avancement pour l'interface (sur stderr ; stdout = le fichier exporte) :
+#   @@EXPORT phase prepare|encrypt <octets>|copy <octets>|ready <octets du fichier>
+#   @@EXPORT progress <pourcentage> <octets traites> <octets total>
+export_mark() { printf '@@EXPORT %s\n' "$*" >&2; }
+
 cmd_export() {
   require_root; require_restic; require_cmds jq tar btrfs flock
   [ "$PASSWORD_STDIN" = 1 ] || die "--password-stdin requis (mot de passe du fichier exporté)."
@@ -536,6 +541,7 @@ cmd_export() {
   if [ "$LIVE" = 1 ]; then
     require_btrfs_data
     log "Préparation : snapshots lecture-seule de /data…"
+    export_mark phase prepare
     discover_tree; stage_create; manifest_build
     local -a paths=() tags=(--tag ryvie --tag "fmt$FORMAT_VERSION" --tag export --tag "ryvie-v$(ryvie_version)")
     if [ -n "$APP" ]; then
@@ -556,10 +562,14 @@ cmd_export() {
       die "Espace insuffisant pour préparer l'export : $((need / 1048576)) Mo nécessaires."
     fi
     log "Chiffrement des données ($((need / 1048576)) Mo)…"
+    export_mark phase encrypt "$need"
     RESTIC_OPTS=()
     RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE="$EXPORT_PWF" RESTIC_CACHE_DIR="$CACHE_DIR" rq init >/dev/null
-    RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE="$EXPORT_PWF" RESTIC_CACHE_DIR="$CACHE_DIR" \
-      rq backup "${paths[@]}" --host "$(restic_host)" "${tags[@]}" -q
+    # --json : avancement lisible (1 point par seconde), converti en reperes @@EXPORT
+    RESTIC_PROGRESS_FPS=1 RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE="$EXPORT_PWF" RESTIC_CACHE_DIR="$CACHE_DIR" \
+      rq backup "${paths[@]}" --host "$(restic_host)" "${tags[@]}" --json \
+      | jq --unbuffered -r 'select(.message_type == "status")
+          | "@@EXPORT progress \(((.percent_done // 0) * 100) | floor) \(.bytes_done // 0) \(.total_bytes // 0)"' >&2
     created=$(jq -r .createdAt "$MANIFEST_FILE"); version=$(ryvie_version); host=$(hostname)
   else
     [ ${#TARGETS[@]} -eq 1 ] || die "Indiquez --live ou --target ID [--snapshot ID]."
@@ -574,6 +584,7 @@ cmd_export() {
       die "Espace insuffisant pour préparer l'export : $((need / 1048576)) Mo nécessaires."
     fi
     log "Copie de la sauvegarde ${snap:0:8} ($((need / 1048576)) Mo)…"
+    export_mark phase copy "$need"
     local src_repo="$RESTIC_REPOSITORY" src_pwf="$RESTIC_PASSWORD_FILE"
     RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE="$EXPORT_PWF" rq init --from-repo "$src_repo" --from-password-file "$src_pwf" --copy-chunker-params >/dev/null
     RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE="$EXPORT_PWF" rq copy --from-repo "$src_repo" --from-password-file "$src_pwf" "$snap" -q
@@ -581,6 +592,7 @@ cmd_export() {
   jq -n --arg c "$created" --arg v "$version" --arg h "$host" --arg app "$APP" \
     '{format:"ryviebackup", version:1, scope:(if $app == "" then "full" else "app" end), app:(if $app == "" then null else $app end),
       createdAt:$c, ryvieVersion:$v, hostname:$h}' >"$EXPORT_WORK/RYVIE-BACKUP.json"
+  export_mark phase ready "$(du -sb "$EXPORT_WORK" 2>/dev/null | cut -f1)"
   if [ -z "$OUTPUT" ] || [ "$OUTPUT" = "-" ]; then
     tar -C "$EXPORT_WORK" -cf - RYVIE-BACKUP.json repo
   else
