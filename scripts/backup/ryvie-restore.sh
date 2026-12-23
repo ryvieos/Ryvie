@@ -393,7 +393,8 @@ cmd_full() {
       || die "Cette sauvegarde vient de Ryvie $bver, plus récent que cette box ($lver). Mettez Ryvie à jour d'abord (ou --force)."
   fi
   local need avail
-  need=$(rq stats "$SNAP" --mode restore-size --json 2>/dev/null | jq -r '.total_size // 0' || echo 0)
+  need=$( { rq stats "$SNAP" --mode restore-size --json 2>/dev/null || true; } | jq -r '.total_size // 0' 2>/dev/null | head -1)
+  [[ "$need" =~ ^[0-9]+$ ]] || need=0   # pipefail : jamais "valeur + valeur de secours" sur deux lignes
   avail=$(df -B1 --output=avail "$DATA_ROOT" | tail -1 | tr -d ' ')
   if [ "$need" -gt 0 ] && [ "$avail" -lt $(( need + need / 10 )) ]; then
     [ "$FORCE" = 1 ] && warn "Espace disque probablement insuffisant." \

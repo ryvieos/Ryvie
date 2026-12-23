@@ -201,7 +201,10 @@ router.post('/backup/safety-copies/cleanup', ...admin, requireReauth, wrap(async
 // ---------------------------------------------------------------------------
 // Téléchargement (export) : jeton à usage unique, puis flux direct
 // ---------------------------------------------------------------------------
-router.post('/backup/export', ...admin, requireReauth, wrap(async (req: any, res: any) => {
+// Pas de ressaisie du mot de passe pour un telechargement (demande produit) : il
+// faut une session admin, et le fichier est chiffre avec un mot de passe choisi
+// a l'export. Les actions qui modifient ou detruisent restent protegees.
+router.post('/backup/export', ...admin, wrap(async (req: any, res: any) => {
   const b = req.body || {};
   const exportReq = { source: b.source === 'live' ? 'live' : b.source, appId: b.appId || undefined, password: b.password };
   backup.exportArgs(exportReq); // validation immédiate (erreur 400 lisible)

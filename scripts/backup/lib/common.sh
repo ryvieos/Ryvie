@@ -273,8 +273,13 @@ collect_compose_projects() {
       configFiles: (.Config.Labels["com.docker.compose.project.config_files"] // ""),
       image: .Config.Image, imageId: .Image, running: .State.Running }]')
   # shellcheck disable=SC2046
-  images=$(docker image inspect $(jq -r '.[].imageId' <<<"$containers" | sort -u) 2>/dev/null \
-    | jq -c 'map({key:.Id, value:{repoDigests:(.RepoDigests // []), repoTags:(.RepoTags // [])}}) | from_entries' || echo '{}')
+  # Une image peut avoir ete supprimee alors qu'un conteneur l'utilise encore :
+  # `docker image inspect` sort alors en erreur (mais liste les autres). Avec
+  # pipefail, l'ancien `... || echo '{}'` ajoutait un 2e document JSON et
+  # l'export / la sauvegarde echouait ("invalid JSON text passed to --argjson").
+  images=$( { docker image inspect $(jq -r '.[].imageId' <<<"$containers" | sort -u) 2>/dev/null || true; } \
+    | jq -c 'map({key:.Id, value:{repoDigests:(.RepoDigests // []), repoTags:(.RepoTags // [])}}) | from_entries' 2>/dev/null || true)
+  jq -e . >/dev/null 2>&1 <<<"$images" || images='{}'
   jq -c --argjson images "$images" --argjson apps "$apps_json" --arg data "$DATA_ROOT" '
     def appid($n): [ $apps[] | . as $a | select(($n == "app-" + $a) or ($n | startswith("app-" + $a + "-"))) ]
                    | sort_by(length) | last;
@@ -302,8 +307,9 @@ mark_built_services() {
     name=$(jq -r ".[$i].name" <<<"$projects"); wd=$(jq -r ".[$i].workingDir" <<<"$projects")
     files=(); while IFS= read -r f; do [ -f "$f" ] && files+=(-f "$f"); done < <(jq -r ".[$i].configFiles[]" <<<"$projects")
     [ ${#files[@]} -gt 0 ] || continue
-    built=$(docker compose -p "$name" --project-directory "$wd" "${files[@]}" config --format json 2>/dev/null \
-      | jq -c '[.services | to_entries[] | select(.value.build != null) | .key]' 2>/dev/null || echo '[]')
+    built=$( { docker compose -p "$name" --project-directory "$wd" "${files[@]}" config --format json 2>/dev/null || true; } \
+      | jq -c '[.services | to_entries[] | select(.value.build != null) | .key]' 2>/dev/null || true)
+    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$built" || built='[]'
     projects=$(jq -c --argjson i "$i" --argjson b "${built:-[]}" \
       '.[$i].services |= map(.build = (.service as $s | $b | index($s) != null))' <<<"$projects")
   done

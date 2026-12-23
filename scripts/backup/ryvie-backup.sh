@@ -568,7 +568,8 @@ cmd_export() {
     local snap; snap=$(resolve_snapshot "$SNAP_WANT"); [ -n "$snap" ] || die "Sauvegarde introuvable : $SNAP_WANT"
     local mtmp; mtmp=$(mktemp); fetch_manifest "$snap" "$mtmp" || die "Manifest absent de la sauvegarde."
     created=$(jq -r .createdAt "$mtmp"); version=$(jq -r .ryvie.version "$mtmp"); host=$(jq -r .hostname "$mtmp"); rm -f -- "$mtmp"
-    local need; need=$(rq stats "$snap" --mode raw-data --json 2>/dev/null | jq -r '.total_size // 0' || echo 0)
+    local need; need=$( { rq stats "$snap" --mode raw-data --json 2>/dev/null || true; } | jq -r '.total_size // 0' 2>/dev/null | head -1)
+    [[ "$need" =~ ^[0-9]+$ ]] || need=0   # pipefail : jamais "valeur + valeur de secours" sur deux lignes
     if [ "$need" -gt 0 ] && [ "$(data_free_bytes)" -lt $(( need + need / 20 )) ] && [ "$FORCE" != 1 ]; then
       die "Espace insuffisant pour préparer l'export : $((need / 1048576)) Mo nécessaires."
     fi

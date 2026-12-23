@@ -518,7 +518,7 @@ const FileTab: React.FC<{
     if (pw !== pw2) { say('err', tb('pwMismatch')); return; }
     setDlBusy(true);
     try {
-      const r = await api('post', '/api/backup/export', { source: 'live', appId: scope === 'full' ? undefined : scope, password: pw }, { sensitive: true });
+      const r = await api('post', '/api/backup/export', { source: 'live', appId: scope === 'full' ? undefined : scope, password: pw });
       triggerDownload(`${serverUrl}${r.url}`);
       say('info', tb('exportStarted')); setPw(''); setPw2('');
     } catch (e: any) { say('err', e.message); } finally { setDlBusy(false); }
@@ -978,7 +978,7 @@ const DownloadModal: React.FC<{ tb: Tr; t: any; tf: TF; api: Api; serverUrl: str
       if (pw.length < 8) { setErr(tb('pwTooShort')); return; }
       if (pw !== pw2) { setErr(tb('pwMismatch')); return; }
       setBusy(true); setErr(null);
-      try { const r = await api('post', '/api/backup/export', { source, password: pw }, { sensitive: true }); triggerDownload(`${serverUrl}${r.url}`); onStarted(); }
+      try { const r = await api('post', '/api/backup/export', { source, password: pw }); triggerDownload(`${serverUrl}${r.url}`); onStarted(); }
       catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
