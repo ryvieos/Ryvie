@@ -83,6 +83,7 @@ Mainstream clouds (Google Drive, iCloud, Dropbox…) are convenient, but they **
 | **Remote access + public IP** | Private VPN tunnel (Netbird) and public-address generation to expose your apps, with no port forwarding or router setup. |
 | **Managed RAID storage** | Create/migrate RAID arrays (mdadm), SMART monitoring, hot-grow, move Docker across disks/partitions, all from the UI. |
 | **Private AI gateway** | Connect one LLM provider (via LiteLLM) once, shared across your apps, your key never exposed. Toggle off to save RAM. |
+| **Backup & restore** | Encrypted backups (restic) of the whole box or a single app to a disk, NAS or S3, scheduled or on demand; restore on the same or a new machine. |
 | **Real-time monitoring** | Live system status over Socket.IO. |
 | **Customization** | Per-user themes, wallpaper and layout. |
 | **Flexible deployment** | On a VPS or a physical machine, via the Ryvie OS. |
