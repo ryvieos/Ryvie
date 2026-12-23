@@ -50,13 +50,11 @@ bash /opt/Ryvie/scripts/lifecycle/ensure-restic.sh || echo "⚠️  restic indis
 
 # Installer les dépendances backend
 echo "📦 Installation des dépendances backend..."
-cd /opt/Ryvie/Ryvie-Back || exit 1
-npm install
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh install /opt/Ryvie/Ryvie-Back || exit 1
 
 # Installer les dépendances frontend
 echo "📦 Installation des dépendances frontend..."
-cd /opt/Ryvie/Ryvie-Front || exit 1
-npm install
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh install /opt/Ryvie/Ryvie-Front || exit 1
 
 # Générer les fichiers de configuration frontend
 echo "📝 Génération des fichiers de configuration frontend..."
@@ -64,8 +62,7 @@ bash /opt/Ryvie/scripts/lifecycle/generate-frontend-config.sh
 
 # Build initial du backend (nécessaire pour nodemon)
 echo "📦 Build initial du backend..."
-cd /opt/Ryvie/Ryvie-Back || exit 1
-npm run build
+bash /opt/Ryvie/scripts/lifecycle/npm-safe.sh build /opt/Ryvie/Ryvie-Back || exit 1
 
 # Démarrer les processus dev
 echo "🚀 Démarrage des processus..."
