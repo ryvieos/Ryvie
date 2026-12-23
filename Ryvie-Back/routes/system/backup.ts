@@ -20,14 +20,51 @@ const router = express.Router();
 const admin = [verifyToken, isAdmin];
 
 const REAUTH_TTL_MS = 5 * 60 * 1000;
-const EXPORT_TTL_MS = 5 * 60 * 1000;
 const reauthTokens = new Map<string, { uid: string; exp: number }>();
-const exportTokens = new Map<string, { uid: string; req: any; exp: number; ip: string }>();
+
+// ---------------------------------------------------------------------------
+// Telechargements (exports) : la preparation demarre des la demande et son
+// avancement est suivi dans la page Sauvegardes (annulable). Quand le fichier
+// est pret, le navigateur le recupere via un lien a usage unique.
+// ---------------------------------------------------------------------------
+type ExportPhase = 'prepare' | 'encrypt' | 'copy' | 'ready' | 'downloading' | 'error' | 'cancelled';
+interface ExportJob {
+  id: string; token: string; uid: string; ip: string; req: any;
+  appId: string | null; source: string; createdAt: number;
+  phase: ExportPhase; percent: number | null; bytesDone: number; bytesTotal: number; fileSize: number | null;
+  error: string | null; readyAt: number | null; endedAt: number | null;
+  child: any; exited: boolean; stderrTail: string;
+}
+const exportJobs = new Map<string, ExportJob>();
+const EXPORT_READY_TTL_MS = 30 * 60 * 1000;   // fichier pret mais jamais telecharge
+const EXPORT_DONE_TTL_MS = 10 * 60 * 1000;    // echec / annulation : visible 10 min
+const FINAL_PHASES: ExportPhase[] = ['error', 'cancelled'];
+
+function exportPublic(job: ExportJob, uid?: string) {
+  return {
+    id: job.id, appId: job.appId, source: job.source, createdAt: job.createdAt,
+    phase: job.phase, percent: job.percent, bytesDone: job.bytesDone, bytesTotal: job.bytesTotal,
+    fileSize: job.fileSize, error: job.error, mine: job.uid === uid,
+    // lien de telechargement : seulement pour celui qui l'a demande, et une fois pret
+    url: job.uid === uid && job.phase === 'ready' ? `/api/backup/export/${job.token}` : null,
+  };
+}
+
+function exportFail(job: ExportJob, phase: 'error' | 'cancelled', error: string | null) {
+  if (FINAL_PHASES.includes(job.phase)) return;
+  job.phase = phase; job.error = error; job.endedAt = Date.now();
+  if (!job.exited) { try { job.child.kill('SIGTERM'); } catch (_) { /* deja termine */ } }
+}
 
 function sweep() {
   const now = Date.now();
   for (const [k, v] of reauthTokens) if (v.exp < now) reauthTokens.delete(k);
-  for (const [k, v] of exportTokens) if (v.exp < now) exportTokens.delete(k);
+  for (const [id, job] of exportJobs) {
+    if (job.phase === 'ready' && job.readyAt && now - job.readyAt > EXPORT_READY_TTL_MS) {
+      exportFail(job, 'cancelled', 'Fichier pret mais non telecharge pendant 30 minutes.');
+    }
+    if (FINAL_PHASES.includes(job.phase) && job.endedAt && now - job.endedAt > EXPORT_DONE_TTL_MS) exportJobs.delete(id);
+  }
 }
 setInterval(sweep, 60000).unref();
 
@@ -199,7 +236,7 @@ router.post('/backup/safety-copies/cleanup', ...admin, requireReauth, wrap(async
 }));
 
 // ---------------------------------------------------------------------------
-// Téléchargement (export) : jeton à usage unique, puis flux direct
+// Téléchargement (export)
 // ---------------------------------------------------------------------------
 // Pas de ressaisie du mot de passe pour un telechargement (demande produit) : il
 // faut une session admin, et le fichier est chiffre avec un mot de passe choisi
@@ -208,54 +245,117 @@ router.post('/backup/export', ...admin, wrap(async (req: any, res: any) => {
   const b = req.body || {};
   const exportReq = { source: b.source === 'live' ? 'live' : b.source, appId: b.appId || undefined, password: b.password };
   backup.exportArgs(exportReq); // validation immédiate (erreur 400 lisible)
-  const token = crypto.randomBytes(24).toString('hex');
-  exportTokens.set(token, { uid: req.user.uid, req: exportReq, exp: Date.now() + EXPORT_TTL_MS, ip: clientIp(req) });
-  backup.audit(req.user, 'export.prepare', {
-    source: exportReq.source === 'live' ? 'live' : `target:${exportReq.source?.targetId}`, app: exportReq.appId || null,
-  }, clientIp(req));
-  res.json({ url: `/api/backup/export/${token}`, expiresIn: EXPORT_TTL_MS / 1000 });
+  for (const j of exportJobs.values()) {
+    if (!FINAL_PHASES.includes(j.phase)) {
+      return res.status(409).json({ error: 'Un téléchargement est déjà en préparation : attendez sa fin ou annulez-le.' });
+    }
+  }
+
+  const job: ExportJob = {
+    id: crypto.randomBytes(8).toString('hex'), token: crypto.randomBytes(24).toString('hex'),
+    uid: req.user.uid, ip: clientIp(req), req: exportReq, appId: exportReq.appId || null,
+    source: exportReq.source === 'live' ? 'live' : `target:${exportReq.source?.targetId}`,
+    createdAt: Date.now(), phase: 'prepare', percent: null, bytesDone: 0, bytesTotal: 0, fileSize: null,
+    error: null, readyAt: null, endedAt: null, child: null, exited: false, stderrTail: '',
+  };
+  // Le script demarre tout de suite ; sa sortie (le fichier) reste en attente
+  // jusqu'au telechargement (le tube se remplit puis tar patiente).
+  job.child = backup.spawnExport(exportReq);
+  exportJobs.set(job.id, job);
+
+  let pending = '';
+  job.child.stderr.on('data', (d: Buffer) => {
+    const text = d.toString();
+    job.stderrTail = (job.stderrTail + text).slice(-10000);
+    pending += text;
+    const lines = pending.split('\n'); pending = lines.pop() || '';
+    for (const line of lines) {
+      const m = /^@@EXPORT (\w+) ?(.*)$/.exec(line.trim());
+      if (!m || FINAL_PHASES.includes(job.phase)) continue;
+      const args = m[2].split(' ').map(Number);
+      if (m[1] === 'phase') {
+        const phase = m[2].split(' ')[0] as ExportPhase;
+        if (['prepare', 'encrypt', 'copy', 'ready'].includes(phase)) job.phase = phase;
+        if ((phase === 'encrypt' || phase === 'copy') && args[1]) job.bytesTotal = args[1];
+        if (phase === 'ready') { job.fileSize = args[1] || null; job.percent = 100; job.readyAt = Date.now(); }
+      } else if (m[1] === 'progress') {
+        // restic decouvre encore les fichiers au debut : on ne fait jamais reculer la barre
+        job.percent = Math.max(job.percent || 0, Math.min(args[0] || 0, 100));
+        job.bytesDone = args[1] || 0; if (args[2]) job.bytesTotal = args[2];
+      }
+    }
+  });
+  job.child.on('exit', (code: number) => {
+    job.exited = true;
+    if (code !== 0 && !FINAL_PHASES.includes(job.phase)) {
+      const msg = (job.stderrTail.split('\n').reverse().find((l) => l.includes('❌')) || 'Export impossible')
+        .replace(/\x1b\[[0-9;]*m/g, '').replace(/^.*❌\s*/, '');
+      backup.audit({ uid: job.uid }, 'export.failed', { error: msg }, job.ip);
+      exportFail(job, 'error', msg);
+    }
+  });
+
+  backup.audit(req.user, 'export.prepare', { source: job.source, app: job.appId }, job.ip);
+  res.json({ id: job.id });
 }));
 
-// Pas de verifyToken ici : le jeton (aléatoire, usage unique, 5 min) EST l'autorisation,
+// Avancement des telechargements (affiche dans la page Sauvegardes)
+router.get('/backup/exports', ...admin, (req: any, res: any) => {
+  res.json([...exportJobs.values()].sort((a, b) => b.createdAt - a.createdAt).map((j) => exportPublic(j, req.user.uid)));
+});
+
+router.post('/backup/exports/:id/cancel', ...admin, (req: any, res: any) => {
+  const job = exportJobs.get(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Téléchargement introuvable.' });
+  exportFail(job, 'cancelled', null);
+  backup.audit(req.user, 'export.cancel', { app: job.appId }, clientIp(req));
+  res.json(exportPublic(job, req.user.uid));
+});
+
+router.delete('/backup/exports/:id', ...admin, (req: any, res: any) => {
+  const job = exportJobs.get(req.params.id);
+  if (job && FINAL_PHASES.includes(job.phase)) exportJobs.delete(job.id);
+  res.json({ ok: true });
+});
+
+// Pas de verifyToken ici : le jeton (aléatoire, usage unique) EST l'autorisation,
 // ce qui permet un téléchargement natif du navigateur (pas de mise en mémoire).
 router.get('/backup/export/:token', (req: any, res: any) => {
-  const entry = exportTokens.get(req.params.token);
-  exportTokens.delete(req.params.token);
-  if (!entry || entry.exp < Date.now()) return res.status(404).json({ error: 'Lien de téléchargement expiré.' });
-
-  const r = entry.req;
+  const job = [...exportJobs.values()].find((j) => j.token === req.params.token);
+  if (!job || job.phase !== 'ready') {
+    return res.status(job ? 409 : 404).json({ error: job ? "Le fichier n'est pas prêt." : 'Lien de téléchargement expiré.' });
+  }
+  job.phase = 'downloading';
   const date = new Date().toISOString().slice(0, 10);
-  const name = `ryvie-${r.appId ? r.appId : 'complet'}-${date}.ryviebackup`;
-  const child = backup.spawnExport(r);
-  let started = false;
-  let stderr = '';
-  let finished = false;
+  const name = `ryvie-${job.appId ? job.appId : 'complet'}-${date}.ryviebackup`;
+  res.setHeader('Content-Type', 'application/x-tar');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.setHeader('Cache-Control', 'no-store');
 
-  child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-10000); });
-  child.stdout.on('data', (chunk: Buffer) => {
-    if (!started) {
-      started = true;
-      res.setHeader('Content-Type', 'application/x-tar');
-      res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
-      res.setHeader('Cache-Control', 'no-store');
-    }
-    if (!res.write(chunk)) { child.stdout.pause(); res.once('drain', () => child.stdout.resume()); }
+  let finished = false;
+  job.child.stdout.on('data', (chunk: Buffer) => {
+    if (!res.write(chunk)) { job.child.stdout.pause(); res.once('drain', () => job.child.stdout.resume()); }
   });
-  child.on('close', (code: number) => {
-    finished = true;
-    if (code === 0) {
-      backup.audit({ uid: entry.uid }, 'export.download', { file: name }, entry.ip);
-      if (!started) { res.status(500).json({ error: 'Export vide.' }); } else res.end();
-      return;
-    }
-    const msg = (stderr.split('\n').reverse().find((l) => l.includes('❌')) || 'Export impossible')
-      .replace(/\x1b\[[0-9;]*m/g, '').replace(/^.*❌\s*/, '');
-    backup.audit({ uid: entry.uid }, 'export.failed', { error: msg }, entry.ip);
-    if (!started) res.status(500).json({ error: msg });
-    else res.destroy(); // le navigateur signale un téléchargement échoué
+  job.child.stdout.on('end', () => {
+    const done = () => {
+      finished = true;
+      if (job.child.exitCode === 0) {
+        backup.audit({ uid: job.uid }, 'export.download', { file: name }, job.ip);
+        res.end();
+        exportJobs.delete(job.id);
+      } else {
+        res.destroy(); // le navigateur signale un téléchargement échoué
+      }
+    };
+    if (job.exited) done(); else job.child.once('exit', () => done());
   });
   // Téléchargement annulé côté navigateur : on arrête l'export (le script nettoie)
-  res.on('close', () => { if (!finished) child.kill('SIGTERM'); });
+  res.on('close', () => {
+    if (!finished) {
+      exportFail(job, 'cancelled', 'Téléchargement interrompu dans le navigateur.');
+      backup.audit({ uid: job.uid }, 'export.failed', { error: 'téléchargement interrompu' }, job.ip);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -87,6 +87,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sameSource = (a: Source | null, b: Source) => !!a && a.type === b.type
   && (a.type === 'target' ? a.targetId === (b as any).targetId : a.importId === (b as any).importId);
 
+type ExportJob = {
+  id: string; appId: string | null; source: string; createdAt: number;
+  phase: 'prepare' | 'encrypt' | 'copy' | 'ready' | 'downloading' | 'error' | 'cancelled';
+  percent: number | null; bytesDone: number; bytesTotal: number; fileSize: number | null;
+  error: string | null; mine: boolean; url: string | null;
+};
+const EXPORT_ACTIVE = ['prepare', 'encrypt', 'copy', 'ready', 'downloading'];
+
 function triggerDownload(url: string) {
   const a = document.createElement('a');
   a.href = url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
@@ -153,6 +161,39 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
       throw new Error(err?.response?.data?.error || err?.message || tb('genericError'));
     }
   }, [serverUrl, getReauth]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Telechargements en preparation : suivis ici, annulables, lances tout seuls quand prets
+  const [exports, setExports] = React.useState<ExportJob[]>([]);
+  const launched = React.useRef<Set<string>>(new Set());
+  const loadExports = React.useCallback(async () => {
+    try {
+      const r = await axios.get(`${serverUrl}/api/backup/exports`, { timeout: 15000 });
+      const jobs: ExportJob[] = Array.isArray(r.data) ? r.data : [];
+      setExports(jobs);
+      for (const j of jobs) {
+        if (j.mine && j.phase === 'ready' && j.url && !launched.current.has(j.id)) {
+          launched.current.add(j.id);
+          triggerDownload(`${serverUrl}${j.url}`);
+        }
+      }
+    } catch (_) { /* suivi best effort */ }
+  }, [serverUrl]);
+  React.useEffect(() => { loadExports(); }, [loadExports]);
+  const exportsActive = exports.some((j) => EXPORT_ACTIVE.includes(j.phase));
+  React.useEffect(() => {
+    if (!exportsActive) return undefined;
+    const timer = setInterval(loadExports, 1500);
+    return () => clearInterval(timer);
+  }, [exportsActive, loadExports]);
+  const exportStarted = React.useCallback(() => { say('info', tb('exportStarted')); loadExports(); }, [loadExports]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cancelExport = async (id: string) => {
+    try { await axios.post(`${serverUrl}/api/backup/exports/${id}/cancel`, {}, { timeout: 15000 }); } catch (_) { /* deja termine */ }
+    loadExports();
+  };
+  const dismissExport = async (id: string) => {
+    try { await axios.delete(`${serverUrl}/api/backup/exports/${id}`, { timeout: 15000 }); } catch (_) { /* ignore */ }
+    setExports((list) => list.filter((j) => j.id !== id));
+  };
 
   const load = React.useCallback(async () => {
     try { setStatus(await api('get', '/api/backup/status')); setError(null); } catch (e: any) { setError(e.message); } finally { setLoading(false); }
@@ -271,6 +312,43 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
         </div>
       )}
 
+      {/* ---------- Téléchargements en préparation ---------- */}
+      {exports.map((j) => {
+        const what = j.appId || tb('fullBox');
+        const final = j.phase === 'error' || j.phase === 'cancelled';
+        const text = j.phase === 'prepare' ? tb('exportPhasePrepare')
+          : j.phase === 'encrypt' ? tb('exportPhaseEncrypt', { pct: j.percent ?? 0, done: fmtBytes(j.bytesDone), total: fmtBytes(j.bytesTotal) })
+          : j.phase === 'copy' ? tb('exportPhaseCopy')
+          : j.phase === 'ready' ? tb('exportPhaseReady')
+          : j.phase === 'downloading' ? tb('exportPhaseDownloading', { size: fmtBytes(j.fileSize) })
+          : j.phase === 'error' ? tb('exportPhaseError', { error: j.error || '' })
+          : tb('exportPhaseCancelled') + (j.error ? ` (${j.error})` : '');
+        return (
+          <div key={j.id} className={`bk-alert ${j.phase === 'error' ? 'err' : final ? 'warn' : 'info'}`} style={{ display: 'block' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <FontAwesomeIcon icon={final ? (j.phase === 'error' ? faCircleXmark : faXmark) : j.phase === 'downloading' ? faDownload : faRotate}
+                className={!final && j.phase !== 'downloading' ? 'bk-spin' : undefined} />
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <b>{tb('exportJobTitle', { what })}</b>
+                <div style={{ fontSize: 13, opacity: 0.85 }}>{text}</div>
+              </div>
+              {j.mine && j.phase === 'ready' && j.url && (
+                <button className="bk-btn sm" onClick={() => triggerDownload(`${serverUrl}${j.url}`)}><FontAwesomeIcon icon={faDownload} /> {tb('exportDownloadNow')}</button>
+              )}
+              {!final && j.phase !== 'downloading' && (
+                <button className="bk-btn sm" onClick={() => cancelExport(j.id)}>{t('common.cancel')}</button>
+              )}
+              {final && <button className="bk-alert-close" onClick={() => dismissExport(j.id)}><FontAwesomeIcon icon={faXmark} /></button>}
+            </div>
+            {!final && (
+              <div className="bk-progress" style={{ marginTop: 8 }}>
+                <div style={{ width: `${j.phase === 'encrypt' ? (j.percent ?? 0) : j.phase === 'prepare' || j.phase === 'copy' ? 3 : 100}%`, transition: 'width .6s ease' }} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
       {/* ---------- Onglets ---------- */}
       <div className="bk-tabs" role="tablist">
         {([
@@ -300,7 +378,8 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
       )}
       {tab === 'file' && (
         <FileTab tb={tb} t={t} tf={tf} api={api} status={status} serverUrl={serverUrl} say={say} reload={load}
-          onImported={(importId, password) => openRestore({ type: 'import', importId, password })} />
+          onImported={(importId, password) => openRestore({ type: 'import', importId, password })}
+          onExportStarted={exportStarted} />
       )}
       {tab === 'settings' && <SettingsTab tb={tb} t={t} tf={tf} api={api} status={status} say={say} saveConfig={saveConfig} reload={load} />}
 
@@ -324,7 +403,7 @@ const BackupSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
       {downloadSnap && (
         <DownloadModal tb={tb} t={t} tf={tf} api={api} serverUrl={serverUrl} snap={downloadSnap.snap}
           source={{ targetId: downloadSnap.targetId, snapshot: downloadSnap.snap.id }}
-          onClose={() => setDownloadSnap(null)} onStarted={() => { setDownloadSnap(null); say('info', tb('exportStarted')); }} />
+          onClose={() => setDownloadSnap(null)} onStarted={() => { setDownloadSnap(null); exportStarted(); }} />
       )}
       {unlockImport && (
         <PasswordModal t={t} title={tb('filePassword')} icon={faLock} onClose={() => setUnlockImport(null)}
@@ -508,7 +587,8 @@ const RestoreTab: React.FC<{
 const FileTab: React.FC<{
   tb: Tr; t: any; tf: TF; api: Api; status: Status; serverUrl: string; say: Say; reload: () => Promise<void>;
   onImported: (importId: string, password: string) => void;
-}> = ({ tb, t, tf, api, status, serverUrl, say, reload, onImported }) => {
+  onExportStarted: () => void;
+}> = ({ tb, t, tf, api, status, serverUrl, say, reload, onImported, onExportStarted }) => {
   // Suppression d'un fichier importe (il reste sinon proposable a la restauration)
   const [delBusy, setDelBusy] = React.useState<string | null>(null);
   const deleteImport = async (im: Status['imports'][number]) => {
@@ -530,9 +610,8 @@ const FileTab: React.FC<{
     if (pw !== pw2) { say('err', tb('pwMismatch')); return; }
     setDlBusy(true);
     try {
-      const r = await api('post', '/api/backup/export', { source: 'live', appId: scope === 'full' ? undefined : scope, password: pw });
-      triggerDownload(`${serverUrl}${r.url}`);
-      say('info', tb('exportStarted')); setPw(''); setPw2('');
+      await api('post', '/api/backup/export', { source: 'live', appId: scope === 'full' ? undefined : scope, password: pw });
+      onExportStarted(); setPw(''); setPw2('');
     } catch (e: any) { say('err', e.message); } finally { setDlBusy(false); }
   };
 
@@ -1010,7 +1089,7 @@ const DownloadModal: React.FC<{ tb: Tr; t: any; tf: TF; api: Api; serverUrl: str
       if (pw.length < 8) { setErr(tb('pwTooShort')); return; }
       if (pw !== pw2) { setErr(tb('pwMismatch')); return; }
       setBusy(true); setErr(null);
-      try { const r = await api('post', '/api/backup/export', { source, password: pw }); triggerDownload(`${serverUrl}${r.url}`); onStarted(); }
+      try { await api('post', '/api/backup/export', { source, password: pw }); onStarted(); }
       catch (e: any) { setErr(e.message); } finally { setBusy(false); }
     };
     return (
