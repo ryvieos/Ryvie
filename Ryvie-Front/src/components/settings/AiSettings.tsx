@@ -1,6 +1,5 @@
 import React from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faCircleInfo } from '@fortawesome/free-solid-svg-icons';
+import InfoTip from '../common/InfoTip';
 import axios from '../../utils/setupAxios';
 import urlsConfig from '../../config/urls';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -36,7 +35,6 @@ const AiSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
   const { t } = useLanguage();
   const serverUrl = getServerUrl(accessMode);
 
-  const [showInfo, setShowInfo] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [status, setStatus] = React.useState<AiStatus | null>(null);
   const [providers, setProviders] = React.useState<Provider[]>([]);
@@ -391,22 +389,7 @@ const AiSettings: React.FC<{ accessMode: string }> = ({ accessMode }) => {
         <h3 className="ai-card-head">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, position: 'relative' }}>
             🤖 {t('settings.ai.title')}
-            {/* Explication repliee derriere une icone (clic pour l'afficher) */}
-            <button
-              type="button"
-              aria-label={t('settings.ai.infoLabel')}
-              aria-expanded={showInfo}
-              onClick={() => setShowInfo((v) => !v)}
-              onBlur={() => setShowInfo(false)}
-              style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer', color: showInfo ? '#3b6fe0' : '#9aa3b2', fontSize: 16, lineHeight: 1, display: 'inline-flex' }}
-            >
-              <FontAwesomeIcon icon={faCircleInfo} />
-            </button>
-            {showInfo && (
-              <span role="tooltip" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 8, zIndex: 20, width: 'min(360px, 80vw)', background: '#1f2937', color: '#fff', fontSize: 13, fontWeight: 400, lineHeight: 1.5, padding: '10px 12px', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,0.18)' }}>
-                {t('settings.ai.description')}
-              </span>
-            )}
+            <InfoTip text={t('settings.ai.description')} label={t('settings.ai.infoLabel')} size={16} />
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
             {configured && (

@@ -1,4 +1,5 @@
 import React from 'react';
+import InfoTip from '../common/InfoTip';
 import axios from '../../utils/setupAxios';
 import urlsConfig from '../../config/urls';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -160,11 +161,12 @@ const SshPanel: React.FC<Props> = ({ accessMode }) => {
                   <span style={{ ...styles.badge, ...(isOn ? styles.badgeOn : styles.badgeOff) }}>
                     {isOn ? t('settings.sshOn') : t('settings.sshOff')}
                   </span>
-                </div>
-                <div style={styles.hint}>
-                  {isOn
-                    ? t('settings.sshOnHint', { port: String(status.port ?? 22) })
-                    : t('settings.sshOffHint')}
+                  <InfoTip
+                    label={t('settings.ai.infoLabel')}
+                    text={isOn
+                      ? t('settings.sshOnHint', { port: String(status.port ?? 22) })
+                      : t('settings.sshOffHint')}
+                  />
                 </div>
               </div>
               <label className="switch" style={working ? { opacity: 0.5 } : undefined}>
@@ -180,14 +182,17 @@ const SshPanel: React.FC<Props> = ({ accessMode }) => {
 
             {/* Le vrai risque : mot de passe accepté + sudo NOPASSWD = root à distance. */}
             {isOn && status.passwordAuth === true && (
-              <div style={styles.warnBox}>
+              <div style={{ ...styles.warnBox, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <strong>⚠️ {t('settings.sshPasswordWarnTitle')}</strong>
-                <div style={{ marginTop: 6, lineHeight: 1.5 }}>{t('settings.sshPasswordWarnText')}</div>
+                <InfoTip
+                  label={t('settings.ai.infoLabel')}
+                  color="#92400e"
+                  text={<>
+                    {t('settings.sshPasswordWarnText')}
+                    {!status.hasAuthorizedKeys && <><br /><br />{t('settings.sshNoKeysHint')}</>}
+                  </>}
+                />
               </div>
-            )}
-
-            {isOn && !status.hasAuthorizedKeys && status.passwordAuth === true && (
-              <div style={styles.hint}>{t('settings.sshNoKeysHint')}</div>
             )}
 
             {confirmingDisable && (
@@ -221,18 +226,15 @@ const SshPanel: React.FC<Props> = ({ accessMode }) => {
             {isDefaultPw && (
               <span style={{ ...styles.badge, ...styles.badgeDanger }}>{t('settings.sysPwDefaultBadge')}</span>
             )}
-          </div>
-
-          <div style={styles.hint}>
-            {t('settings.sysPwAccount', { user: account.user })}
+            <InfoTip label={t('settings.ai.infoLabel')} text={t('settings.sysPwAccount', { user: account.user })} />
           </div>
 
           {/* On n'affirme le « mot de passe par défaut » que si la vérification a
               abouti ; usingDefaultPassword === null signifie « indéterminé ». */}
           {isDefaultPw && (
-            <div style={styles.dangerBox}>
+            <div style={{ ...styles.dangerBox, display: 'flex', alignItems: 'center', gap: 6 }}>
               <strong>🔓 {t('settings.sysPwDefaultTitle')}</strong>
-              <div style={{ marginTop: 6, lineHeight: 1.5 }}>{t('settings.sysPwDefaultText')}</div>
+              <InfoTip label={t('settings.ai.infoLabel')} color="#991b1b" text={t('settings.sysPwDefaultText')} />
             </div>
           )}
 

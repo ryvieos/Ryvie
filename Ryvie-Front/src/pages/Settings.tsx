@@ -5,6 +5,7 @@ import axios from '../utils/setupAxios';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faServer, faHdd, faDatabase, faPlug, faGlobe, faCheck, faCopy, faNetworkWired, faLaptop, faCircle, faSpinner, faDesktop, faMobileScreen, faEye, faEyeSlash, faArrowLeft, faArrowRight, faTerminal, faCircleArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { faApple, faWindows, faLinux, faAndroid } from '@fortawesome/free-brands-svg-icons';
+import InfoTip from '../components/common/InfoTip';
 import { isElectron } from '../utils/platformUtils';
 import urlsConfig from '../config/urls';
 const { getServerUrl, getFrontendUrl } = urlsConfig;
@@ -4020,10 +4021,8 @@ const Settings = () => {
           <h2>
             <FontAwesomeIcon icon={faTerminal} style={{ marginRight: '8px' }} />
             {t('settings.sshTitle')}
+            <span style={{ marginLeft: 8 }}><InfoTip text={t('settings.sshDescription')} label={t('settings.ai.infoLabel')} size={17} /></span>
           </h2>
-          <p className="setting-description" style={{ marginBottom: '16px', color: '#666' }}>
-            {t('settings.sshDescription')}
-          </p>
           <div className="settings-grid">
             <SshPanel accessMode={accessMode} />
           </div>
