@@ -905,9 +905,9 @@
       "audit_upload_start": "a commencé un import",
       "audit_import": "a importé une sauvegarde",
       "audit_import_delete": "a supprimé un import",
-      "reauthTitle": "Confirmez votre mot de passe",
-      "reauthHint": "Action sensible.",
-      "reauthError": "Mot de passe incorrect.",
+      "reauthTitle": "Confirmez votre mot de passe Ryvie",
+      "reauthHint": "Action sensible : saisissez le mot de passe que vous utilisez pour vous connecter à Ryvie.",
+      "reauthError": "Mot de passe Ryvie incorrect.",
       "cancelled": "Annulé.",
       "genericError": "Une erreur est survenue."
     }

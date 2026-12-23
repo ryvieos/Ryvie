@@ -90,7 +90,7 @@ router.post('/backup/reauth', ...admin, reauthLimiter, wrap(async (req: any, res
     backup.audit(req.user, 'reauth.failed', {}, ip);
     // 403 et non 401 : l'utilisateur EST authentifie, seul le mot de passe de
     // confirmation est faux. Un 401 faisait deconnecter l'utilisateur par le frontend.
-    return res.status(403).json({ error: 'Mot de passe incorrect.', code: 'REAUTH_INVALID_PASSWORD' });
+    return res.status(403).json({ error: 'Mot de passe Ryvie incorrect.', code: 'REAUTH_INVALID_PASSWORD' });
   }
   await clearFailedAttempts(uid, ip);
   const token = crypto.randomBytes(24).toString('hex');

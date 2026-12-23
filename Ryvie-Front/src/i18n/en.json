@@ -898,9 +898,9 @@
       "audit_upload_start": "started an import",
       "audit_import": "imported a backup",
       "audit_import_delete": "deleted an import",
-      "reauthTitle": "Confirm your password",
-      "reauthHint": "Sensitive action.",
-      "reauthError": "Wrong password.",
+      "reauthTitle": "Confirm your Ryvie password",
+      "reauthHint": "Sensitive action: enter the password you use to sign in to Ryvie.",
+      "reauthError": "Wrong Ryvie password.",
       "cancelled": "Cancelled.",
       "genericError": "Something went wrong."
     }
